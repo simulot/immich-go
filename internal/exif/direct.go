@@ -88,19 +88,21 @@ func readHEIFMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, er
 
 // readMP4Metadata locate the mvhd atom and decode the date of capture
 func readMP4Metadata(r io.Reader) (*assets.Metadata, error) {
-	b := make([]byte, searchBufferSize)
-
-	r, err := searchPattern(r, []byte{'m', 'v', 'h', 'd'}, b)
+	movie, err := findQuickTimeAtom(r, "moov", true)
 	if err != nil {
 		return nil, err
 	}
-	atom, err := decodeMvhdAtom(r)
+	header, err := findQuickTimeAtom(movie, "mvhd", false)
 	if err != nil {
 		return nil, err
 	}
-	t := atom.CreationTime
+	atom, err := decodeMvhdAtom(header)
+	if err != nil {
+		return nil, err
+	}
+	t := atom.creationTime
 	if t.Year() < 2000 {
-		t = atom.ModificationTime
+		t = atom.modificationTime
 	}
 	if t.Year() < 2000 {
 		t = time.Time{}

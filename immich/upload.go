@@ -135,7 +135,7 @@ func (ic *ImmichClient) prepareCallValues(la *assets.Asset, s fs.FileInfo, ext, 
 	callValues["deviceId"] = ic.DeviceUUID
 	callValues["assetType"] = mtype
 	if !la.CaptureDate.IsZero() {
-		callValues["fileCreatedAt"] = la.CaptureDate.Format(TimeFormat)
+		callValues["fileCreatedAt"] = la.CaptureDate.UTC().Format(TimeFormat)
 	} else {
 		callValues["fileCreatedAt"] = s.ModTime().UTC().Format(TimeFormat)
 	}
