@@ -2,115 +2,110 @@ package exif
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
+	"math"
 	"time"
 )
 
-/*
-The mvhd atom contains metadata and information about the entire movie or presentation, such as its duration,
-time scale, preferred playback rate, and more.
+func findQuickTimeAtom(r io.Reader, target string, topLevel bool) (io.Reader, error) {
+	seeker, _ := r.(io.Seeker)
+	if seeker != nil {
+		// Pipes can implement Seek without supporting it.
+		if _, err := seeker.Seek(0, io.SeekCurrent); err != nil {
+			seeker = nil
+		}
+	}
 
-Here are some of the main attributes found in the mvhd atom:
+	var header [16]byte
+	for {
+		if _, err := io.ReadFull(r, header[:8]); err != nil {
+			return nil, fmt.Errorf("find %s atom: %w", target, err)
+		}
 
-- Timescale: This value indicates the time scale for the media presentation,
-   which represents the number of time units per second. It allows for accurate timing of media content in the file.
+		kind := string(header[4:8])
+		size := uint64(binary.BigEndian.Uint32(header[:4]))
+		headerSize := uint64(8)
+		switch size {
+		case 0:
+			// Only a top-level atom can extend to the end of the file.
+			if !topLevel {
+				return nil, fmt.Errorf("invalid zero size for nested %s atom", kind)
+			}
+			if kind == target {
+				return r, nil
+			}
+			return nil, fmt.Errorf("find %s atom: %w", target, io.EOF)
+		case 1:
+			if _, err := io.ReadFull(r, header[8:]); err != nil {
+				return nil, fmt.Errorf("read extended size for %s atom: %w", kind, err)
+			}
+			size = binary.BigEndian.Uint64(header[8:])
+			headerSize = 16
+		}
 
-- Duration: The duration is the total time the movie or presentation lasts,
-	expressed in the time scale units defined in the file.
+		if size < headerSize || size-headerSize > math.MaxInt64 {
+			return nil, fmt.Errorf("invalid size %d for %s atom", size, kind)
+		}
+		payloadSize := int64(size - headerSize)
+		if parent, ok := r.(*io.LimitedReader); ok && payloadSize > parent.N {
+			return nil, fmt.Errorf("%s atom exceeds its parent: %w", kind, io.ErrUnexpectedEOF)
+		}
+		if kind == target {
+			return io.LimitReader(r, payloadSize), nil
+		}
 
--  Preferred Rate: The preferred rate is the intended playback rate for the movie.
-	It can be used to set the default playback speed when the media is played.
-
-- Preferred Volume: The preferred volume specifies the default audio volume for the media playback.
-
-- Matrix Structure: The mvhd atom may contain a matrix structure
-		that defines transformations to be applied when rendering the video content, such as scaling or rotation.
-
--  Creation and Modification Time: The mvhd atom also stores the creation time and modification time
-	of the movie or presentation.
-
-In total, the minimum size of the mvhd atom is 108 bytes (version 0) or 112 bytes (version 1).
-If any of the optional fields are present, the size of the atom would increase accordingly.
-*/
-
-type MvhdAtom struct {
-	Marker           []byte // 4 bytes
-	Version          uint8
-	Flags            []byte // 3 bytes
-	CreationTime     time.Time
-	ModificationTime time.Time
-	// ignored fields:
-	// Timescale        uint32
-	// Duration         uint32
-	// Rate             float32
-	// Volume           float32
-	// Matrix           [9]int32
-	// NextTrackID      uint32
+		// Local files can skip large media payloads without reading them.
+		var err error
+		if seeker != nil {
+			_, err = seeker.Seek(payloadSize, io.SeekCurrent)
+		} else {
+			_, err = io.CopyN(io.Discard, r, payloadSize)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("skip %s atom: %w", kind, err)
+		}
+	}
 }
 
-func decodeMvhdAtom(rf io.Reader) (*MvhdAtom, error) {
-	r := newSliceReader(rf)
-	a := &MvhdAtom{}
-	var err error
-	// Read the mvhd marker (4 bytes)
-	a.Marker, err = r.ReadSlice(4)
-	if err != nil {
-		return nil, err
-	}
-
-	// Read the mvhd version (1 byte)
-	a.Version, err = r.ReadByte()
-	if err != nil {
-		return nil, err
-	}
-
-	// Read the mvhd flags (3 bytes)
-	a.Flags, err = r.ReadSlice(3)
-	if err != nil {
-		return nil, err
-	}
-
-	if a.Version == 0 {
-		// Read the creation time (4 bytes)
-		b, err := r.ReadSlice(4)
-		if err != nil {
-			return nil, err
-		}
-		a.ModificationTime = convertTime32(binary.BigEndian.Uint32(b))
-		b, err = r.ReadSlice(4)
-		if err != nil {
-			return nil, err
-		}
-		a.CreationTime = convertTime32(binary.BigEndian.Uint32(b))
-	} else {
-		// Read the creation time (4 bytes)
-		b, err := r.ReadSlice(8)
-		if err != nil {
-			return nil, err
-		}
-		a.ModificationTime = convertTime64(binary.BigEndian.Uint64(b))
-
-		b, err = r.ReadSlice(8)
-		if err != nil {
-			return nil, err
-		}
-		a.CreationTime = convertTime64(binary.BigEndian.Uint64(b))
-	}
-
-	return a, nil
+type movieHeader struct {
+	creationTime     time.Time
+	modificationTime time.Time
 }
 
-func convertTime32(timestamp uint32) time.Time {
-	return time.Unix(int64(timestamp)-int64(2082844800), 0)
+func decodeMvhdAtom(r io.Reader) (movieHeader, error) {
+	// Version 1 has 64-bit creation, modification, and duration fields.
+	var payload [112]byte
+	if _, err := io.ReadFull(r, payload[:4]); err != nil {
+		return movieHeader{}, err
+	}
+	switch payload[0] {
+	case 0:
+		if _, err := io.ReadFull(r, payload[4:100]); err != nil {
+			return movieHeader{}, err
+		}
+		return movieHeader{
+			creationTime:     quickTimeDate(uint64(binary.BigEndian.Uint32(payload[4:8]))),
+			modificationTime: quickTimeDate(uint64(binary.BigEndian.Uint32(payload[8:12]))),
+		}, nil
+	case 1:
+		if _, err := io.ReadFull(r, payload[4:]); err != nil {
+			return movieHeader{}, err
+		}
+		return movieHeader{
+			creationTime:     quickTimeDate(binary.BigEndian.Uint64(payload[4:12])),
+			modificationTime: quickTimeDate(binary.BigEndian.Uint64(payload[12:20])),
+		}, nil
+	default:
+		return movieHeader{}, fmt.Errorf("unsupported mvhd version %d", payload[0])
+	}
 }
 
-func convertTime64(timestamp uint64) time.Time {
-	// Unix epoch starts on January 1, 1970, subtracting the number of seconds from January 1, 1904 to January 1, 1970.
-	epochOffset := int64(2082844800)
-
-	// Convert the creation time to Unix timestamp
-	unixTimestamp := int64(timestamp>>32) - epochOffset
-
-	// Convert the Unix timestamp to time.Time
-	return time.Unix(unixTimestamp, 0)
+func quickTimeDate(timestamp uint64) time.Time {
+	const epochOffset = 2082844800    // Seconds from January 1, 1904 to the Unix epoch.
+	const maxTimestamp = 255485145599 // December 31, 9999, the last day with a four-digit year.
+	if timestamp > maxTimestamp {
+		return time.Time{}
+	}
+	return time.Unix(int64(timestamp)-epochOffset, 0).UTC()
 }
