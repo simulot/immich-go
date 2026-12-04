@@ -73,6 +73,9 @@ const (
 	ProcessedTagged             // Asset tagged
 	ProcessedLivePhoto          // Live photo processed
 
+	// ===== Asset Lifecycle Events - To PROCESSED =====
+	ProcessedArchivePlanned // Archive dry-run selected the asset for archiving
+
 	MaxCode
 )
 
@@ -95,6 +98,7 @@ var _code = map[Code]string{
 	ProcessedUploadUpgraded:  "server asset upgraded",
 	ProcessedMetadataUpdated: "metadata updated",
 	ProcessedFileArchived:    "file archived",
+	ProcessedArchivePlanned:  "would archive file",
 
 	// To DISCARDED
 	DiscardedServerDuplicate: "server has duplicate",
@@ -139,6 +143,7 @@ var _logLevels = map[Code]slog.Level{
 	ProcessedUploadUpgraded:  slog.LevelInfo,
 	ProcessedMetadataUpdated: slog.LevelInfo,
 	ProcessedFileArchived:    slog.LevelInfo,
+	ProcessedArchivePlanned:  slog.LevelInfo,
 
 	// To DISCARDED
 	DiscardedServerDuplicate: slog.LevelInfo,
@@ -299,8 +304,15 @@ func (r *Recorder) GenerateEventReport() string {
 	}
 
 	// Asset Lifecycle - To PROCESSED
+	processedCodes := []Code{
+		ProcessedUploadSuccess,
+		ProcessedUploadUpgraded,
+		ProcessedMetadataUpdated,
+		ProcessedFileArchived,
+		ProcessedArchivePlanned,
+	}
 	hasProcessed := false
-	for _, c := range []Code{ProcessedUploadSuccess, ProcessedUploadUpgraded, ProcessedMetadataUpdated, ProcessedFileArchived} {
+	for _, c := range processedCodes {
 		if eventCounts[c] > 0 {
 			hasProcessed = true
 			break
@@ -308,7 +320,7 @@ func (r *Recorder) GenerateEventReport() string {
 	}
 	if hasProcessed {
 		sb.WriteString("\nAsset Lifecycle (PROCESSED):\n")
-		for _, c := range []Code{ProcessedUploadSuccess, ProcessedUploadUpgraded, ProcessedMetadataUpdated, ProcessedFileArchived} {
+		for _, c := range processedCodes {
 			if count := eventCounts[c]; count > 0 {
 				if size := eventSizes[c]; size > 0 {
 					fmt.Fprintf(&sb, "  %-35s: %7d  (%s)\n", c.String(), count, formatEventBytes(size))

@@ -35,6 +35,12 @@ destination-folder/
 |--------|-------------|
 | `--write-to-folder` | Destination folder for archived photos |
 
+## Optional Flags
+
+| Option | Description |
+|--------|-------------|
+| `--dry-run` | Log each file selected for archiving and leave archive output untouched |
+
 ## Sub-commands
 
 All `upload` sub-commands are available for `archive`:
