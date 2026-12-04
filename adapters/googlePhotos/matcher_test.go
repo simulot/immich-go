@@ -244,6 +244,31 @@ func Test_matchers(t *testing.T) {
 			jsonName: "PXL_20220615_101533000(1).jpg.supplemental-metadata.json",
 			want:     "matchLivePhotoVideo",
 		},
+		{
+			fileName: "6229D933-A9ED-42C5-9436-141C3CC97D03.jpg",
+			jsonName: "6.JPG.supplemental-metadata.json",
+			want:     "",
+		},
+		{
+			fileName: "64856d38-3619-4bf1-86cf-f9c6c4365a97.jpg",
+			jsonName: "6.JPG.json",
+			want:     "",
+		},
+		{
+			fileName: "6-.jpg",
+			jsonName: "6.JPG.supplemental-metadata.json",
+			want:     "",
+		},
+		{
+			fileName: "6-編集済み.jpg",
+			jsonName: "6.JPG.supplemental-metadata.json",
+			want:     "matchEditedName",
+		},
+		{
+			fileName: "6.png",
+			jsonName: "6.JPG.supplemental-metadata.json",
+			want:     "matchEditedName",
+		},
 		{ // localized suffixes are matched through the sidecar title, not a suffix list
 			fileName: "X-bearbeitet.jpg",
 			jsonName: "X.jpg.supplemental-metadata.json",

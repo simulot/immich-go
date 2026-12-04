@@ -82,9 +82,20 @@ func matchEditedName(jsonName string, fileName string, sm filetypes.SupportedMed
 	ext := path.Ext(base)
 	if ext != "" && sm.IsMedia(ext) {
 		base = strings.TrimSuffix(base, ext)
-		fileName = strings.TrimSuffix(fileName, path.Ext(fileName))
 	}
-	return strings.HasPrefix(fileName, base)
+	if base == "" {
+		return false
+	}
+
+	stem := strings.TrimSuffix(fileName, path.Ext(fileName))
+	if stem == base {
+		return true
+	}
+
+	// Edited names use the complete original stem followed by a hyphen
+	// and a localized suffix. A raw prefix can belong to another photo.
+	suffix, ok := strings.CutPrefix(stem, base+"-")
+	return ok && suffix != ""
 }
 
 // matchForgottenDuplicates
@@ -115,9 +126,8 @@ func matchForgottenDuplicates(jsonName string, fileName string, sm filetypes.Sup
 //
 // It runs right after matchFastTrack/matchNormal, so a video that does have
 // its own sidecar is matched there first and never reaches this function.
-// It must stay ahead of matchForgottenDuplicates/matchEditedName: those use
-// loose prefix matching that can misfire on a plain video/image pair with no
-// index (see matchEditedName's own doc comment).
+// It must stay ahead of matchForgottenDuplicates and matchEditedName, which
+// can also match a video to a still's sidecar by its stem.
 func matchLivePhotoVideo(jsonName string, fileName string, sm filetypes.SupportedMedia) bool {
 	if sm.TypeFromExt(path.Ext(fileName)) != filetypes.TypeVideo {
 		return false
