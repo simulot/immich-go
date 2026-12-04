@@ -17,8 +17,7 @@ import (
 type ArchiveCmd struct {
 	ArchivePath string
 
-	app  *app.Application
-	dest *folder.LocalAssetWriter
+	app *app.Application
 }
 
 func NewArchiveCommand(ctx context.Context, app *app.Application) *cobra.Command {

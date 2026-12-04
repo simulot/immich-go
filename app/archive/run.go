@@ -27,16 +27,19 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 		ac.app.SetFileProcessor(processor)
 	}
 
-	p := ac.ArchivePath
-	err := os.MkdirAll(p, 0o755)
-	if err != nil {
-		return err
-	}
-
-	destFS := osfs.DirFS(p)
-	ac.dest, err = folder.NewLocalAssetWriter(destFS, ".")
-	if err != nil {
-		return err
+	var dest *folder.LocalAssetWriter
+	processed := fileevent.ProcessedFileArchived
+	if ac.app.DryRun {
+		processed = fileevent.ProcessedArchivePlanned
+	} else {
+		if err := os.MkdirAll(ac.ArchivePath, 0o755); err != nil {
+			return err
+		}
+		var err error
+		dest, err = folder.NewLocalAssetWriter(osfs.DirFS(ac.ArchivePath), ".")
+		if err != nil {
+			return err
+		}
 	}
 
 	gChan := adapter.Browse(ctx)
@@ -50,7 +53,10 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 				return nil
 			}
 			for _, a := range g.Assets {
-				err := ac.dest.WriteAsset(ctx, a)
+				var err error
+				if dest != nil {
+					err = dest.WriteAsset(ctx, a)
+				}
 				if err == nil {
 					err = a.Close()
 				}
@@ -63,8 +69,7 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 						return err
 					}
 				} else {
-					// Asset successfully archived
-					ac.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedFileArchived)
+					ac.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), processed)
 				}
 			}
 		}
