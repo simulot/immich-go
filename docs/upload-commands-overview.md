@@ -100,6 +100,8 @@ This command is designed to handle the structure of an Apple iCloud Photos takeo
 1.  **First Pass (Metadata Scan)**: The tool first scans the entire takeout specifically for `.csv` files. It parses these files to build a map of all your photos, linking them to their original creation dates and album memberships (including "Memories," which can be imported as albums using the `--memories` flag).
 2.  **Second Pass (Asset Processing)**: The tool then processes the actual media files. For each photo and video, it looks up the information gathered in the first pass and applies the correct creation date and album information. This is crucial because iCloud takeout files often have incorrect file modification dates.
 
+When filenames repeat, capture dates from the same input archive or folder take priority. A date from another input is used only when both the filename and the date are unambiguous. The importer falls back to the file's metadata when it cannot match a CSV date reliably.
+
 ## 2. The `from-google-photos` Command: Migrating Google Photos Takeout
 
 This section explains how the `immich-go` command `from-google-photos` processes a Google Photos Takeout archive and uploads it to an Immich server. The process is designed to preserve as much of your Google Photos organization as possible, including albums, metadata, and tags.

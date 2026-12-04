@@ -108,14 +108,15 @@ func (ifc *ImportFolderCmd) Browse(ctx context.Context) chan *assets.Group {
 		}()
 		// two passes for icloud takouts
 		if ifc.icloudMetaPass {
-			for _, fsys := range ifc.fsyss {
-				ifc.concurrentParseDir(ctx, fsys, ".", gOut)
+			ifc.icloudPhotos = &iCloudPhotoIndex{entries: make(map[iCloudPhotoKey]iCloudPhotoDetails)}
+			for input, fsys := range ifc.fsyss {
+				ifc.concurrentParseDir(ctx, input, fsys, ".", gOut)
 			}
 			ifc.wg.Wait()
 			ifc.icloudMetaPass = false
 		}
-		for _, fsys := range ifc.fsyss {
-			ifc.concurrentParseDir(ctx, fsys, ".", gOut)
+		for input, fsys := range ifc.fsyss {
+			ifc.concurrentParseDir(ctx, input, fsys, ".", gOut)
 		}
 		ifc.wg.Wait()
 		ifc.pool.Stop()
@@ -123,12 +124,12 @@ func (ifc *ImportFolderCmd) Browse(ctx context.Context) chan *assets.Group {
 	return gOut
 }
 
-func (ifc *ImportFolderCmd) concurrentParseDir(ctx context.Context, fsys fs.FS, dir string, gOut chan *assets.Group) {
+func (ifc *ImportFolderCmd) concurrentParseDir(ctx context.Context, input int, fsys fs.FS, dir string, gOut chan *assets.Group) {
 	ifc.wg.Add(1)
 	ctx, cancel := context.WithCancelCause(ctx)
 	go ifc.pool.Submit(func() {
 		defer ifc.wg.Done()
-		err := ifc.parseDir(ctx, fsys, dir, gOut)
+		err := ifc.parseDir(ctx, input, fsys, dir, gOut)
 		if err != nil {
 			ifc.app.Log().Error(err.Error())
 			cancel(err)
@@ -136,7 +137,7 @@ func (ifc *ImportFolderCmd) concurrentParseDir(ctx context.Context, fsys fs.FS, 
 	})
 }
 
-func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string, gOut chan *assets.Group) error {
+func (ifc *ImportFolderCmd) parseDir(ctx context.Context, input int, fsys fs.FS, dir string, gOut chan *assets.Group) error {
 	fsName := ""
 	if fsys, ok := fsys.(interface{ Name() string }); ok {
 		fsName = fsys.Name()
@@ -188,7 +189,7 @@ func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string
 			}
 			// iCloud photo details (csv). File name pattern: "Photo Details.csv"
 			if strings.HasPrefix(strings.ToLower(base), "photo details") {
-				err := UseICloudPhotoDetails(ifc.icloudMetas, fsys, name)
+				err := UseICloudPhotoDetails(ifc.icloudPhotos, input, fsys, name)
 				if err != nil {
 					ifc.processor.RecordNonAsset(ctx, fshelper.FSName(fsys, name), 0, fileevent.ErrorFileAccess, "error", err.Error())
 				} else {
@@ -198,8 +199,11 @@ func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string
 			}
 		}
 
-		// skip all other files in icloud meta pass
+		// Count matching media names before using any CSV date.
 		if ifc.icloudMetaPass {
+			if ifc.supportedMedia.IsMedia(ext) {
+				ifc.icloudPhotos.addFile(input, base)
+			}
 			continue
 		}
 
@@ -299,7 +303,7 @@ func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string
 				continue // Skip this folder, no error
 			}
 			if ifc.Recursive && entry.Name() != "." {
-				ifc.concurrentParseDir(ctx, fsys, name, gOut)
+				ifc.concurrentParseDir(ctx, input, fsys, name, gOut)
 			}
 			continue
 		}
@@ -371,12 +375,12 @@ func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string
 			if ifc.requiresDateInformation {
 				// try to get date from icloud takeout meta
 				if a.CaptureDate.IsZero() && ifc.ICloudTakeout {
-					meta, ok := ifc.icloudMetas.Load(a.OriginalFileName)
-					if ok {
-						a.FromApplication = &assets.Metadata{
-							DateTaken: meta.originalCreationDate,
-						}
-						a.CaptureDate = a.FromApplication.DateTaken
+					date, ambiguous := ifc.icloudPhotos.captureDate(input, path.Base(a.File.Name()))
+					if !date.IsZero() {
+						a.FromApplication = &assets.Metadata{DateTaken: date}
+						a.CaptureDate = date
+					} else if ambiguous {
+						ifc.app.Log().Warn("ambiguous iCloud capture date", "file", a.File.FullName())
 					}
 				}
 				if a.CaptureDate.IsZero() {
@@ -433,6 +437,9 @@ func (ifc *ImportFolderCmd) parseDir(ctx context.Context, fsys fs.FS, dir string
 					if meta, ok := ifc.icloudMetas.Load(a.OriginalFileName); ok {
 						a.Albums = meta.albums
 						done = true
+					} else {
+						// A Photo Details row has priority over folder-derived albums.
+						done = ifc.icloudPhotos.hasDate(a.OriginalFileName)
 					}
 				}
 				if !done && ifc.UsePathAsAlbumName != FolderModeNone && ifc.UsePathAsAlbumName != "" {

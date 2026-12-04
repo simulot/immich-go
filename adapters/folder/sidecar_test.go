@@ -62,7 +62,7 @@ func collectAssets(t *testing.T, ifc *ImportFolderCmd, fsys fstest.MapFS) map[st
 	gOut := make(chan *assets.Group)
 	errc := make(chan error, 1)
 	go func() {
-		errc <- ifc.parseDir(ctx, fsys, ".", gOut)
+		errc <- ifc.parseDir(ctx, 0, fsys, ".", gOut)
 		close(gOut)
 	}()
 

@@ -51,6 +51,7 @@ type ImportFolderCmd struct {
 	requiresDateInformation bool                              // true if we need to read the date from the file for the options
 	picasaAlbums            *gen.SyncMap[string, PicasaAlbum] // ap[string]PicasaAlbum
 	icloudMetas             *gen.SyncMap[string, iCloudMeta]
+	icloudPhotos            *iCloudPhotoIndex
 	icloudMetaPass          bool
 }
 

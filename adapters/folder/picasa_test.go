@@ -35,7 +35,7 @@ func TestPicasaIniIsReadBeforeTheUselessFilter(t *testing.T) {
 	}
 
 	out := make(chan *assets.Group, 1)
-	if err := ifc.parseDir(context.Background(), os.DirFS(dir), ".", out); err != nil {
+	if err := ifc.parseDir(context.Background(), 0, os.DirFS(dir), ".", out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,7 +73,7 @@ func TestPicasaIniIsStillSkippedWhenPicasaAlbumIsOff(t *testing.T) {
 	}
 
 	out := make(chan *assets.Group, 1)
-	if err := ifc.parseDir(context.Background(), os.DirFS(dir), ".", out); err != nil {
+	if err := ifc.parseDir(context.Background(), 0, os.DirFS(dir), ".", out); err != nil {
 		t.Fatal(err)
 	}
 
