@@ -1,6 +1,9 @@
 package assets
 
 import (
+	"bytes"
+	"io"
+
 	"github.com/simulot/immich-go/internal/fshelper/cachereader"
 	"github.com/simulot/immich-go/internal/fshelper/debugfiles"
 	"github.com/simulot/immich-go/internal/fshelper/osfs"
@@ -15,18 +18,23 @@ import (
 
 func (a *Asset) OpenFile() (osfs.OSFS, error) {
 	if a.cacheReader == nil {
-		// get a FS.File from of the asset
-		f, err := a.File.Open()
-		if err != nil {
-			return nil, err
+		var f io.ReadCloser
+		if a.zipUploadBytes != nil {
+			f = io.NopCloser(bytes.NewReader(a.zipUploadBytes))
+		} else {
+			var err error
+			f, err = a.File.Open()
+			if err != nil {
+				return nil, err
+			}
 		}
 		debugfiles.TrackOpenFile(f, a.File.FullName())
-		// Create a cache reader from the FS.File
 		cr, sha1, err := cachereader.NewCacheReader(a.File.FullName(), f)
 		if err != nil {
 			return nil, err
 		}
 		a.cacheReader = cr
+		a.releaseZIPUploadBytes()
 		if sha1 != "" {
 			a.Checksum = sha1
 		}
@@ -36,6 +44,7 @@ func (a *Asset) OpenFile() (osfs.OSFS, error) {
 
 // Close close the temporary file  and close the source
 func (a *Asset) Close() error {
+	a.releaseZIPUploadBytes()
 	if a.cacheReader == nil {
 		return nil
 	}

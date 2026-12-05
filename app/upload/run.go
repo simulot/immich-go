@@ -482,6 +482,12 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 		a.Close() // Close and clean resources linked to the local asset
 	}()
 
+	if !uc.client.DryRun {
+		if err := a.PrepareZIPUpload(); err != nil {
+			return err
+		}
+	}
+
 	var siblings []*assets.Asset
 	if g != nil {
 		siblings = g.Assets
