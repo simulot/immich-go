@@ -2,7 +2,9 @@ package folder
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"testing"
 	"testing/fstest"
@@ -17,6 +19,7 @@ import (
 	"github.com/simulot/immich-go/internal/filetypes"
 	"github.com/simulot/immich-go/internal/groups"
 	"github.com/simulot/immich-go/internal/groups/series"
+	"github.com/simulot/immich-go/internal/worker"
 )
 
 const testXMP = `<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>
@@ -118,4 +121,27 @@ func TestIgnoreSidecarFiles(t *testing.T) {
 			t.Errorf("metadata leaked from the ignored sidecar: rating=%d description=%q", a.Rating, a.Description)
 		}
 	})
+}
+
+type unreadableSource struct {
+	err error
+}
+
+func (s unreadableSource) Open(string) (fs.File, error) {
+	return nil, s.err
+}
+
+func TestBrowseReportsUnreadableSource(t *testing.T) {
+	cause := errors.New("test source read failed")
+	cmd := newTestFolderCmd(false)
+	cmd.app.SetLog(&app.Log{Logger: slog.New(slog.DiscardHandler)})
+	cmd.fsyss = []fs.FS{unreadableSource{err: cause}}
+	cmd.pool = worker.NewPool(1)
+
+	for range cmd.Browse(t.Context()) {
+		t.Error("unreadable source returned a group")
+	}
+	if err := cmd.BrowseError(); !errors.Is(err, cause) {
+		t.Errorf("browse error = %v, want %v", err, cause)
+	}
 }

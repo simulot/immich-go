@@ -47,6 +47,11 @@ All `upload` sub-commands are available for `archive`:
 | `from-picasa` | Picasa | Archive from Picasa collections |
 | `from-immich` | Immich server | Archive from Immich server |
 
+## Archive Errors
+
+An archive returns a nonzero exit status if a source read or asset write fails. The global `--on-errors`
+option controls how many write failures the archive accepts before stopping.
+
 ## Metadata Files
 
 Each photo gets a corresponding `.JSON` file containing:

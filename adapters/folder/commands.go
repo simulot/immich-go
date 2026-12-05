@@ -23,6 +23,8 @@ import (
 
 // ImportFolderCmd represents the flags used for importing assets from a file system.
 type ImportFolderCmd struct {
+	adapters.BrowseResult
+
 	// CLI flags
 	UsePathAsAlbumName     AlbumFolderMode
 	AlbumNamePathSeparator string
