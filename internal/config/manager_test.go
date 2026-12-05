@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	cliflags "github.com/simulot/immich-go/internal/cliFlags"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -329,4 +330,75 @@ func TestConfigurationManager_ProcessCommand_Idempotent(t *testing.T) {
 	err2 := cm.ProcessCommand(cmd)
 	assert.NoError(t, err2)
 	assert.True(t, cm.processed)
+}
+
+func TestProcessCommandExtensionLists(t *testing.T) {
+	const toml = "[upload.from-folder]\ninclude-extensions = ['.jpg', '.png']\nexclude-extensions = ['.gif', '.bmp']\n"
+	for _, tc := range []struct {
+		name       string
+		format     string
+		config     string
+		args       []string
+		env        string
+		wantIn     cliflags.ExtensionList
+		wantOut    cliflags.ExtensionList
+		wantOrigin string
+	}{
+		{
+			name: "TOML arrays", format: "toml", config: toml,
+			wantIn: cliflags.ExtensionList{".jpg", ".png"}, wantOut: cliflags.ExtensionList{".gif", ".bmp"},
+			wantOrigin: OriginConfigFile,
+		},
+		{
+			name: "empty TOML arrays", format: "toml",
+			config:     "[upload.from-folder]\ninclude-extensions = []\nexclude-extensions = []\n",
+			wantOrigin: OriginConfigFile,
+		},
+		{
+			name: "YAML arrays", format: "yaml",
+			config: "upload:\n  from-folder:\n    include-extensions: [.jpg, .png]\n    exclude-extensions: [.gif, .bmp]\n",
+			wantIn: cliflags.ExtensionList{".jpg", ".png"}, wantOut: cliflags.ExtensionList{".gif", ".bmp"},
+			wantOrigin: OriginConfigFile,
+		},
+		{
+			name: "comma separated TOML strings", format: "toml",
+			config: "[upload.from-folder]\ninclude-extensions = '.jpg, .png'\nexclude-extensions = '.gif, .bmp'\n",
+			wantIn: cliflags.ExtensionList{".jpg", ".png"}, wantOut: cliflags.ExtensionList{".gif", ".bmp"},
+			wantOrigin: OriginConfigFile,
+		},
+		{
+			name: "environment overrides array", format: "toml", config: toml, env: ".avif,.webp",
+			wantIn: cliflags.ExtensionList{".avif", ".webp"}, wantOut: cliflags.ExtensionList{".gif", ".bmp"},
+			wantOrigin: OriginEnvironment,
+		},
+		{
+			name: "CLI overrides array and environment", format: "toml", config: toml, env: ".avif,.webp",
+			args:   []string{"--include-extensions", ".jpeg,.heic"},
+			wantIn: cliflags.ExtensionList{".jpeg", ".heic"}, wantOut: cliflags.ExtensionList{".gif", ".bmp"},
+			wantOrigin: OriginCLI,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("IMMICH_GO_UPLOAD_FROM_FOLDER_INCLUDE_EXTENSIONS", tc.env)
+			t.Setenv("IMMICH_GO_UPLOAD_FROM_FOLDER_EXCLUDE_EXTENSIONS", "")
+			file := filepath.Join(t.TempDir(), "immich-go."+tc.format)
+			require.NoError(t, os.WriteFile(file, []byte(tc.config), 0o600))
+
+			root := &cobra.Command{Use: "immich-go"}
+			upload := &cobra.Command{Use: "upload"}
+			folder := &cobra.Command{Use: "from-folder"}
+			root.AddCommand(upload)
+			upload.AddCommand(folder)
+			var flags cliflags.InclusionFlags
+			flags.RegisterFlags(folder.Flags(), "")
+			require.NoError(t, folder.ParseFlags(tc.args))
+
+			cm := New()
+			require.NoError(t, cm.Init(file))
+			require.NoError(t, cm.ProcessCommand(root))
+			assert.Equal(t, tc.wantIn, flags.IncludedExtensions)
+			assert.Equal(t, tc.wantOut, flags.ExcludedExtensions)
+			assert.Equal(t, tc.wantOrigin, cm.GetFlagOrigin(folder, folder.Flags().Lookup("include-extensions")))
+		})
+	}
 }
