@@ -9,6 +9,12 @@ The `archive` command exports photos and videos from various sources to a local 
 immich-go archive <sub-command> --write-to-folder=<destination> [options] <source>
 ```
 
+## Archive File Permissions
+
+The archive preserves source file restrictions when the input file system provides permission bits through a direct stat.
+Output permissions are capped at `0644`, and Unix systems still apply the umask.
+Metadata sidecars inherit the photo's restrictions. Copied XMP sidecars also keep any stricter source permissions.
+
 ## Output Structure
 
 Photos are organized chronologically:

@@ -55,6 +55,22 @@ func (w *LocalAssetWriter) WriteGroup(ctx context.Context, group *assets.Group) 
 	return err
 }
 
+const defaultArchiveMode fs.FileMode = 0o644
+
+func archiveMode(file fshelper.FSAndName) (fs.FileMode, error) {
+	// Use a direct stat when the source provides it. Opening a remote asset
+	// just to probe its permissions could download it again.
+	source, ok := file.FS().(fs.StatFS)
+	if !ok {
+		return defaultArchiveMode, nil
+	}
+	info, err := source.Stat(file.Name())
+	if err != nil {
+		return 0, err
+	}
+	return defaultArchiveMode & info.Mode().Perm(), nil
+}
+
 func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) error {
 	base := a.Base
 	dir := w.pathOfAsset(a)
@@ -69,6 +85,18 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
+		mode, err := archiveMode(a.File)
+		if err != nil {
+			return err
+		}
+		xmpMode := mode
+		if a.FromSideCar != nil {
+			sourceMode, err := archiveMode(a.FromSideCar.File)
+			if err != nil {
+				return err
+			}
+			xmpMode &= sourceMode
+		}
 		r, err := a.OpenFile()
 		if err != nil {
 			return err
@@ -106,7 +134,7 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 			}
 
 			// write the asset
-			err = fshelper.WriteFile(w.WriteToFS, path.Join(dir, base), r)
+			err = fshelper.WriteFile(w.WriteToFS, path.Join(dir, base), r, mode)
 			if err != nil {
 				return err
 			}
@@ -122,7 +150,7 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 				defer scr.Close()
 				defer debugfiles.TrackCloseFile(scr)
 				var scw fshelper.WFile
-				scw, err = fshelper.OpenFile(w.WriteToFS, path.Join(dir, base+".XMP"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+				scw, err = fshelper.OpenFile(w.WriteToFS, path.Join(dir, base+".XMP"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, xmpMode)
 				if err != nil {
 					return err
 				}
@@ -133,7 +161,7 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 			// Having metadata from an Application or immich-go JSON?
 			if a.FromApplication != nil {
 				var scw fshelper.WFile
-				scw, err = fshelper.OpenFile(w.WriteToFS, path.Join(dir, base+".JSON"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+				scw, err = fshelper.OpenFile(w.WriteToFS, path.Join(dir, base+".JSON"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, mode)
 				if err != nil {
 					return err
 				}
