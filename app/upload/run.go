@@ -519,9 +519,7 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 
 	case AlreadyProcessed: // SHA1 already processed
 		a.ID = advice.ServerAsset.ID
-		// Record as discarded - duplicate in input
-		uc.app.FileProcessor().RecordNonAsset(ctx, a.File, int64(a.FileSize), fileevent.DiscardedLocalDuplicate)
-		uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedMetadataUpdated)
+		uc.recordReusedAsset(ctx, a, fileevent.DiscardedLocalDuplicate)
 		uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
 		uc.manageAssetTags(ctx, a)
 		return nil
@@ -529,16 +527,14 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 	case SameOnServer:
 		a.ID = advice.ServerAsset.ID
 		a.Albums = append(a.Albums, advice.ServerAsset.Albums...)
-		// Record as processed - duplicate on server
-		uc.app.FileProcessor().RecordNonAsset(ctx, a.File, int64(a.FileSize), fileevent.DiscardedServerDuplicate)
-		uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedMetadataUpdated)
+		uc.recordReusedAsset(ctx, a, fileevent.DiscardedServerDuplicate)
 		uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
 		uc.manageAssetTags(ctx, a)
 
 	case BetterOnServer: // and manage albums
 		a.ID = advice.ServerAsset.ID
 		// Record as discarded - server has better version
-		uc.app.FileProcessor().RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.ProcessedMetadataUpdated, advice.Message)
+		uc.app.FileProcessor().RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.DiscardedServerBetter, advice.Message)
 		uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
 		uc.manageAssetTags(ctx, a)
 	case ForceUpload:
@@ -560,6 +556,13 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 	}
 
 	return nil
+}
+
+func (uc *UpCmd) recordReusedAsset(ctx context.Context, a *assets.Asset, match fileevent.Code) {
+	processor := uc.app.FileProcessor()
+	size := int64(a.FileSize)
+	processor.RecordNonAsset(ctx, a.File, size, match)
+	processor.RecordAssetProcessed(ctx, a.File, size, fileevent.ProcessedAssetReused)
 }
 
 // addCommandLineTags adds the --tag values and, if --session-tag is set, the session tag to the
@@ -596,7 +599,7 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 				fmt.Sprintf("already present in input as %s", originalName))
 		} else {
 			// Record as processed - server duplicate
-			uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.DiscardedServerDuplicate)
+			uc.recordReusedAsset(ctx, a, fileevent.DiscardedServerDuplicate)
 		}
 	} else {
 		// Record successful upload
@@ -643,7 +646,7 @@ func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.As
 	newAsset.ID = ar.ID
 	if ar.Status == immich.UploadDuplicate {
 		// Record as processed - server duplicate
-		uc.app.FileProcessor().RecordAssetProcessed(ctx, newAsset.File, int64(newAsset.FileSize), fileevent.DiscardedServerDuplicate)
+		uc.recordReusedAsset(ctx, newAsset, fileevent.DiscardedServerDuplicate)
 		return nil
 	}
 

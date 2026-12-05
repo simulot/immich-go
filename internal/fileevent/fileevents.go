@@ -73,6 +73,8 @@ const (
 	ProcessedTagged             // Asset tagged
 	ProcessedLivePhoto          // Live photo processed
 
+	ProcessedAssetReused // Asset already stored on the server was reused
+
 	MaxCode
 )
 
@@ -95,6 +97,7 @@ var _code = map[Code]string{
 	ProcessedUploadUpgraded:  "server asset upgraded",
 	ProcessedMetadataUpdated: "metadata updated",
 	ProcessedFileArchived:    "file archived",
+	ProcessedAssetReused:     "reused existing asset",
 
 	// To DISCARDED
 	DiscardedServerDuplicate: "server has duplicate",
@@ -139,6 +142,7 @@ var _logLevels = map[Code]slog.Level{
 	ProcessedUploadUpgraded:  slog.LevelInfo,
 	ProcessedMetadataUpdated: slog.LevelInfo,
 	ProcessedFileArchived:    slog.LevelInfo,
+	ProcessedAssetReused:     slog.LevelInfo,
 
 	// To DISCARDED
 	DiscardedServerDuplicate: slog.LevelInfo,
@@ -273,6 +277,7 @@ func (r *Recorder) GenerateEventReport() string {
 
 	sb.WriteString("\nEvent Report:\n")
 	sb.WriteString("=============\n")
+	sb.WriteString("One asset can generate several events.\n")
 
 	// Discovery Events - Assets
 	sb.WriteString("\nDiscovery (Assets):\n")
@@ -299,16 +304,17 @@ func (r *Recorder) GenerateEventReport() string {
 	}
 
 	// Asset Lifecycle - To PROCESSED
+	processedCodes := []Code{ProcessedUploadSuccess, ProcessedUploadUpgraded, ProcessedMetadataUpdated, ProcessedFileArchived, ProcessedAssetReused}
 	hasProcessed := false
-	for _, c := range []Code{ProcessedUploadSuccess, ProcessedUploadUpgraded, ProcessedMetadataUpdated, ProcessedFileArchived} {
+	for _, c := range processedCodes {
 		if eventCounts[c] > 0 {
 			hasProcessed = true
 			break
 		}
 	}
 	if hasProcessed {
-		sb.WriteString("\nAsset Lifecycle (PROCESSED):\n")
-		for _, c := range []Code{ProcessedUploadSuccess, ProcessedUploadUpgraded, ProcessedMetadataUpdated, ProcessedFileArchived} {
+		sb.WriteString("\nAsset processing events:\n")
+		for _, c := range processedCodes {
 			if count := eventCounts[c]; count > 0 {
 				if size := eventSizes[c]; size > 0 {
 					fmt.Fprintf(&sb, "  %-35s: %7d  (%s)\n", c.String(), count, formatEventBytes(size))
@@ -336,7 +342,7 @@ func (r *Recorder) GenerateEventReport() string {
 		}
 	}
 	if hasDiscarded {
-		sb.WriteString("\nAsset Lifecycle (DISCARDED):\n")
+		sb.WriteString("\nSkip and duplicate events:\n")
 		for _, c := range []Code{
 			DiscardedServerDuplicate,
 			DiscardedBanned,
@@ -365,7 +371,7 @@ func (r *Recorder) GenerateEventReport() string {
 		}
 	}
 	if hasErrors {
-		sb.WriteString("\nAsset Lifecycle (ERROR):\n")
+		sb.WriteString("\nError events:\n")
 		for _, c := range []Code{ErrorUploadFailed, ErrorServerError, ErrorFileAccess, ErrorIncomplete} {
 			if count := eventCounts[c]; count > 0 {
 				fmt.Fprintf(&sb, "  %-35s: %7d\n", c.String(), count)

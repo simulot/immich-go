@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -255,7 +258,10 @@ func (at *AssetTracker) SetError(file fshelper.FSAndName, eventCode fileevent.Co
 func (at *AssetTracker) GetCounters() AssetCounters {
 	at.mu.RLock()
 	defer at.mu.RUnlock()
+	return at.countersLocked()
+}
 
+func (at *AssetTracker) countersLocked() AssetCounters {
 	pendingSize := at.assetSize - at.processedSize - at.discardedSize - at.errorSize
 
 	return AssetCounters{
@@ -315,21 +321,47 @@ func (at *AssetTracker) Validate() error {
 
 // GenerateReport creates a summary report of asset processing
 func (at *AssetTracker) GenerateReport() string {
-	counters := at.GetCounters()
+	at.mu.RLock()
+	defer at.mu.RUnlock()
 
-	report := "\nAsset Tracking Report:\n"
-	report += "=====================\n"
-	report += fmt.Sprintf("Total Assets:    %7d  (%s)\n", counters.Total(), formatBytes(counters.AssetSize))
-	report += fmt.Sprintf("  Processed:     %7d  (%s)\n", counters.Processed, formatBytes(counters.ProcessedSize))
-	report += fmt.Sprintf("  Discarded:     %7d  (%s)\n", counters.Discarded, formatBytes(counters.DiscardedSize))
-	report += fmt.Sprintf("  Errors:        %7d  (%s)\n", counters.Errors, formatBytes(counters.ErrorSize))
-	report += fmt.Sprintf("  Pending:       %7d  (%s)\n", counters.Pending, formatBytes(counters.PendingSize))
-
-	if !counters.IsComplete() {
-		report += fmt.Sprintf("\n⚠️  WARNING: %d assets did not reach a final state!\n", counters.Pending)
+	counters := at.countersLocked()
+	outcomes := map[AssetState]map[fileevent.Code]int64{
+		StateProcessed: {},
+		StateDiscarded: {},
+		StateError:     {},
+	}
+	for _, asset := range at.assets {
+		if counts := outcomes[asset.State]; counts != nil {
+			counts[asset.EventCode]++
+		}
 	}
 
-	return report
+	var report strings.Builder
+	report.WriteString("\nAsset Tracking Report:\n=====================\n")
+	report.WriteString("Each asset is counted once by its current state.\n")
+	fmt.Fprintf(&report, "Total Assets:    %7d  (%s)\n", counters.Total(), formatBytes(counters.AssetSize))
+	for _, row := range []struct {
+		state AssetState
+		name  string
+		count int64
+		size  int64
+	}{
+		{StateProcessed, "Processed:", counters.Processed, counters.ProcessedSize},
+		{StateDiscarded, "Discarded:", counters.Discarded, counters.DiscardedSize},
+		{StateError, "Errors:", counters.Errors, counters.ErrorSize},
+		{StatePending, "Pending:", counters.Pending, counters.PendingSize},
+	} {
+		fmt.Fprintf(&report, "  %-14s %7d  (%s)\n", row.name, row.count, formatBytes(row.size))
+		counts := outcomes[row.state]
+		for _, code := range slices.Sorted(maps.Keys(counts)) {
+			fmt.Fprintf(&report, "    %s: %d\n", code, counts[code])
+		}
+	}
+
+	if !counters.IsComplete() {
+		fmt.Fprintf(&report, "\n⚠️  WARNING: %d assets did not reach a final state!\n", counters.Pending)
+	}
+	return report.String()
 }
 
 // GenerateDetailedReport creates a detailed CSV report of all assets (debug mode)

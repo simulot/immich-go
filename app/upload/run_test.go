@@ -3,10 +3,13 @@ package upload
 import (
 	"context"
 	"io"
+	"io/fs"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/simulot/immich-go/app"
 	"github.com/simulot/immich-go/internal/assets"
@@ -16,6 +19,8 @@ import (
 	"github.com/simulot/immich-go/internal/fileprocessor"
 	"github.com/simulot/immich-go/internal/fshelper"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newTestUpCmd returns an UpCmd wired with the collaborators handleAsset needs, and the
@@ -99,4 +104,36 @@ func TestHandleAssetAlreadyProcessedJoinsAlbumsWithTheServerID(t *testing.T) {
 	if got := savedAlbums[albumName]; !slices.Equal(got, []string{serverID}) {
 		t.Errorf("expected the album to receive %q, got %q", []string{serverID}, got)
 	}
+}
+
+func TestUploadReportExplainsMatchedAssets(t *testing.T) {
+	uc, _ := newTestUpCmd(t)
+	ctx := t.Context()
+	fp := uc.app.FileProcessor()
+	date := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
+	uc.assetIndex.add(serverAsset("asset-id", 200, "same-checksum", date), false)
+
+	same := localAsset("duplicate.jpg", 200, "same-checksum", date)
+	smaller := localAsset("X.jpg", 100, "smaller-checksum", date)
+	for _, asset := range []*assets.Asset{same, smaller} {
+		fp.RecordAssetDiscovered(ctx, asset.File, int64(asset.FileSize), fileevent.DiscoveredImage)
+		require.NoError(t, uc.handleAsset(ctx, asset, nil))
+	}
+	fp.RecordAssetDiscardedImmediately(ctx, fshelper.FSName(nil, "skip.jpg"), 50, fileevent.DiscardedFiltered, "excluded")
+	fp.RecordAssetDiscovered(ctx, fshelper.FSName(nil, "pending.jpg"), 50, fileevent.DiscoveredImage)
+	failed := fshelper.FSName(nil, "failed.jpg")
+	fp.RecordAssetDiscovered(ctx, failed, 50, fileevent.DiscoveredImage)
+	fp.RecordAssetError(ctx, failed, 50, fileevent.ErrorFileAccess, fs.ErrPermission)
+
+	outcomes, events, found := strings.Cut(fp.GenerateReport(), "\nEvent Report:")
+	require.True(t, found)
+	assert.Regexp(t, `(?m)^Total Assets: +5 +\(`, outcomes)
+	assert.Regexp(t, `(?m)^  Processed: +1 +\([^)]+\)\n    reused existing asset: 1$`, outcomes)
+	assert.Regexp(t, `(?m)^  Discarded: +2 +\([^)]+\)\n    discarded filtered: 1\n    discarded server better: 1$`, outcomes)
+	assert.Regexp(t, `(?m)^  Errors: +1 +\([^)]+\)\n    file access error: 1$`, outcomes)
+	assert.Regexp(t, `(?m)^  Pending: +1 +\(`, outcomes)
+	assert.Contains(t, events, "One asset can generate several events.")
+	assert.Contains(t, events, "Skip and duplicate events:")
+	assert.Regexp(t, `(?m)^  server has duplicate +: +1 +\(`, events)
+	assert.NotContains(t, events, "metadata updated")
 }
