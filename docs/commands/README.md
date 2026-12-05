@@ -25,11 +25,14 @@ These options work with all commands:
 |--------|---------|-------------|
 | `-h, --help` | - | Show help information |
 | `-l, --log-file` | Auto-generated | Write log messages to specified file |
+| `--log-dir` | - | Create a new timestamped log file in the specified directory |
 | `--log-level` | `INFO` | Set logging level: DEBUG, INFO, WARN, ERROR |
 | `--log-type` | `TEXT` | Log format: TEXT or JSON |
 | `-v, --version` | - | Display current version |
 
 ### Log File Locations
+
+For portable installs, pass `--log-dir ./logs` to keep a separate log for each run. An explicit `--log-file` takes precedence.
 
 | OS | Default Path |
 |----|-------------|
