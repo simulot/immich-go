@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	cliflags "github.com/simulot/immich-go/internal/cliFlags"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -126,7 +127,18 @@ func (cm *ConfigurationManager) processFlagSet(cmd *cobra.Command, fs *pflag.Fla
 		if !f.Changed && cm.v.IsSet(key) {
 			val := cm.v.Get(key)
 
-			err = errors.Join(fs.Set(f.Name, fmt.Sprintf("%v", val)))
+			value := fmt.Sprint(val)
+			if _, ok := f.Value.(*cliflags.ExtensionList); ok {
+				switch val.(type) {
+				case []any, []string:
+					value = strings.Join(cm.v.GetStringSlice(key), ",")
+				}
+			}
+			// Saved configs can contain a default placeholder the CLI parser rejects.
+			if flagErr := fs.Set(f.Name, value); flagErr != nil && value != f.DefValue {
+				err = errors.Join(err, flagErr)
+				return
+			}
 			// Determine origin
 			envKey := "IMMICH_GO_" + strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(key, ".", "_"), "-", "_"))
 			if os.Getenv(envKey) != "" {
