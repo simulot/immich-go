@@ -96,14 +96,14 @@ func TestGenerateEventReport(t *testing.T) {
 	if !strings.Contains(report, "Discovery (Non-Assets):") {
 		t.Error("Report should contain 'Discovery (Non-Assets):' section")
 	}
-	if !strings.Contains(report, "Asset Lifecycle (PROCESSED):") {
-		t.Error("Report should contain 'Asset Lifecycle (PROCESSED):' section")
+	if !strings.Contains(report, "Asset processing events:") {
+		t.Error("Report should contain 'Asset processing events:' section")
 	}
-	if !strings.Contains(report, "Asset Lifecycle (DISCARDED):") {
-		t.Error("Report should contain 'Asset Lifecycle (DISCARDED):' section")
+	if !strings.Contains(report, "Skip and duplicate events:") {
+		t.Error("Report should contain 'Skip and duplicate events:' section")
 	}
-	if !strings.Contains(report, "Asset Lifecycle (ERROR):") {
-		t.Error("Report should contain 'Asset Lifecycle (ERROR):' section")
+	if !strings.Contains(report, "Error events:") {
+		t.Error("Report should contain 'Error events:' section")
 	}
 
 	// Check specific event mentions
