@@ -512,9 +512,9 @@ func (toc *TakeoutCmd) makeAsset(_ context.Context, dir string, f *assetFile, md
 				title = strings.TrimSuffix(title, titleExt) + fileExt
 			}
 		}
-		a.FromApplication = a.UseMetadata(md)
 		a.OriginalFileName = title
 	}
+	a.FromApplication = a.UseMetadata(md)
 	a.SetNameInfo(toc.infoCollector.GetInfo(a.OriginalFileName))
 	// Google Takeout names an edited copy with a localized, possibly truncated suffix
 	// (e.g. "-edited", "-modifié") and matches it to the original's sidecar through
