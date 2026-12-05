@@ -276,6 +276,72 @@ func TestGetViperKey(t *testing.T) {
 	}
 }
 
+func TestProcessCommandNestedPersistentFlag(t *testing.T) {
+	const rootConfig = "concurrent-tasks: 2\n"
+	const leafConfig = "upload:\n  from-folder:\n    concurrent-tasks: 3\n"
+	for _, tc := range []struct {
+		name       string
+		config     string
+		env        string
+		legacyEnv  string
+		fromRoot   bool
+		args       []string
+		want       int
+		wantOrigin string
+	}{
+		{name: "root value", config: rootConfig, want: 2, wantOrigin: OriginConfigFile},
+		{name: "root environment", config: rootConfig, env: "4", want: 4, wantOrigin: OriginEnvironment},
+		{name: "explicit CLI wins", config: rootConfig, env: "4", args: []string{"--concurrent-tasks=7"}, want: 7, wantOrigin: OriginCLI},
+		{name: "saved leaf value still works", config: leafConfig, want: 3, wantOrigin: OriginConfigFile},
+		{name: "root value wins over old leaf value", config: rootConfig + leafConfig, want: 2, wantOrigin: OriginConfigFile},
+		{name: "old leaf environment", config: "{}", legacyEnv: "6", want: 6, wantOrigin: OriginEnvironment},
+		{name: "recursive root processing preserves origin", config: rootConfig, fromRoot: true, want: 2, wantOrigin: OriginConfigFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("IMMICH_GO_CONCURRENT_TASKS", tc.env)
+			t.Setenv("IMMICH_GO_UPLOAD_FROM_FOLDER_CONCURRENT_TASKS", tc.legacyEnv)
+			file := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(file, []byte(tc.config), 0o600))
+			cm := New()
+			require.NoError(t, cm.Init(file))
+
+			root := &cobra.Command{Use: "immich-go"}
+			upload := &cobra.Command{Use: "upload"}
+			folder := &cobra.Command{Use: "from-folder"}
+			root.PersistentFlags().Int("concurrent-tasks", 5, "workers")
+			root.AddCommand(upload)
+			upload.AddCommand(folder)
+			folder.RunE = func(cmd *cobra.Command, _ []string) error {
+				if tc.fromRoot {
+					return cm.ProcessCommand(root)
+				}
+				return cm.ProcessCommand(cmd)
+			}
+			root.SetArgs(append([]string{"upload", "from-folder"}, tc.args...))
+			require.NoError(t, root.Execute())
+
+			got, err := folder.Flags().GetInt("concurrent-tasks")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantOrigin, cm.GetFlagOrigin(folder, folder.Flags().Lookup("concurrent-tasks")))
+		})
+	}
+}
+
+func TestGetViperKeyUsesFlagOwner(t *testing.T) {
+	root := &cobra.Command{Use: "immich-go"}
+	upload := &cobra.Command{Use: "upload"}
+	folder := &cobra.Command{Use: "from-folder"}
+	root.AddCommand(upload)
+	upload.AddCommand(folder)
+	root.PersistentFlags().Int("concurrent-tasks", 5, "workers")
+	upload.PersistentFlags().String("server", "", "server")
+	folder.Flags().String("server", "", "local server")
+
+	assert.Equal(t, "concurrent-tasks", getViperKey(folder, root.PersistentFlags().Lookup("concurrent-tasks")))
+	assert.Equal(t, "upload.from-folder.server", getViperKey(folder, folder.Flags().Lookup("server")))
+}
+
 func TestGetFlagOrigin(t *testing.T) {
 	cm := New()
 	cmd := &cobra.Command{Use: "test"}
