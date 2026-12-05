@@ -3,6 +3,7 @@ package assets
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"path"
 	"time"
@@ -71,7 +72,8 @@ type Asset struct {
 	Longitude float64 // GPS longitude
 
 	// buffer management
-	cacheReader *cachereader.CacheReader
+	cacheReader    *cachereader.CacheReader
+	zipUploadBytes []byte
 }
 
 // Kind is the probable type of the image
@@ -179,6 +181,10 @@ func (a *Asset) MergeTags(t2 []Tag) {
 // If the checksum is already set, it returns it. Otherwise, it computes it.
 // Use this method to get the checksum of an asset.
 func (a *Asset) GetChecksum() (string, error) {
+	return a.getChecksum(nil)
+}
+
+func (a *Asset) getChecksum(copyTo io.Writer) (string, error) {
 	if a.Checksum != "" {
 		return a.Checksum, nil
 	}
@@ -192,7 +198,11 @@ func (a *Asset) GetChecksum() (string, error) {
 	}
 	defer f.Close()
 
-	sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
+	var source io.Reader = f
+	if copyTo != nil {
+		source = io.TeeReader(source, copyTo)
+	}
+	sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(source))
 	if err != nil {
 		return "", err
 	}

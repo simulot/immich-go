@@ -2,12 +2,44 @@ package cachereader
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+type closeRecordingReader struct {
+	io.Reader
+	closed bool
+}
+
+func (r *closeRecordingReader) Close() error {
+	r.closed = true
+	return nil
+}
+
+func TestNewCacheReaderCleansUpAfterReadError(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("IMMICHGO_TEMPDIR", tempDir)
+	readErr := errors.New("simulated source read error")
+	src := &closeRecordingReader{Reader: io.MultiReader(strings.NewReader("partial content"), iotest.ErrReader(readErr))}
+	cache, _, err := NewCacheReader("partial", src)
+	if !errors.Is(err, readErr) || cache != nil {
+		t.Fatalf("cache = %v, error = %v; want source read error", cache, err)
+	}
+	if !src.closed {
+		t.Error("failed copy left the source open")
+	}
+	files, err := os.ReadDir(filepath.Join(tempDir, "immich-go", "temp"))
+	if err != nil || len(files) != 0 {
+		t.Errorf("failed copy left temp files: %v, %v", files, err)
+	}
+}
 
 func makeBuffer(offset, size int) []byte {
 	b := make([]byte, size)
