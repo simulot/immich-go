@@ -189,6 +189,7 @@ func (uc *UpCmd) getImmichAlbums(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("can't get the album list from the server: %w", err)
 	}
+	uc.albumIDsByTitle = make(map[string]string, len(serverAlbums))
 
 	select {
 	case <-ctx.Done():
@@ -207,7 +208,11 @@ func (uc *UpCmd) getImmichAlbums(ctx context.Context) error {
 				}
 
 				album := assets.NewAlbum(a.ID, a.AlbumName, a.Description)
-				uc.albumsCache.NewCollection(a.AlbumName, album, ids)
+				uc.albumsCache.NewCollection(albumCacheKey(album), album, ids)
+				// Use the first loaded match for imports that only specify a title.
+				if _, ok := uc.albumIDsByTitle[album.Title]; !ok {
+					uc.albumIDsByTitle[album.Title] = album.ID
+				}
 				uc.app.Log().Info("got album from the server", "album", a.AlbumName, "assets", len(ids))
 				uc.app.Log().Debug("got album from the server", "album", a.AlbumName, "assets", ids)
 				// assign the album to the assets
@@ -668,6 +673,13 @@ func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.As
 	return nil
 }
 
+func albumCacheKey(album assets.Album) string {
+	if album.ID != "" {
+		return "id:" + album.ID
+	}
+	return "title:" + album.Title
+}
+
 // manageAssetAlbums add the assets to the albums listed.
 // If an album does not exist, it is created.
 // If the album already has the asset, it is not added.
@@ -678,10 +690,12 @@ func (uc *UpCmd) manageAssetAlbums(ctx context.Context, f fshelper.FSAndName, ID
 	}
 
 	for _, album := range albums {
-		al := assets.NewAlbum("", album.Title, album.Description)
-		if uc.albumsCache.AddIDToCollection(al.Title, album, ID) {
+		if album.ID == "" {
+			album.ID = uc.albumIDsByTitle[album.Title]
+		}
+		if uc.albumsCache.AddIDToCollection(albumCacheKey(album), album, ID) {
 			// Record album addition event
-			uc.app.FileProcessor().Logger().Record(ctx, fileevent.ProcessedAlbumAdded, f, "album", al.Title)
+			uc.app.FileProcessor().Logger().Record(ctx, fileevent.ProcessedAlbumAdded, f, "album", album.Title)
 		}
 	}
 }
