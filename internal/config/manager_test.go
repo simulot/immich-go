@@ -207,6 +207,70 @@ func TestProcessCommand_WithConfigFile(t *testing.T) {
 	assert.Equal(t, OriginConfigFile, origin)
 }
 
+func TestProcessCommandPreservesConfigValidationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		config    string
+		args      []string
+		wantFlags []string
+	}{
+		{
+			name:      "invalid value followed by valid value",
+			config:    "date-from-name: not-a-bool\nrecursive: true\n",
+			wantFlags: []string{"--date-from-name"},
+		},
+		{
+			name:      "multiple invalid values followed by a valid value",
+			config:    "date-from-name: not-a-bool\nignore-sidecar-files: also-not-a-bool\nrecursive: true\n",
+			wantFlags: []string{"--date-from-name", "--ignore-sidecar-files"},
+		},
+		{
+			name:   "CLI override skips the invalid file value",
+			config: "date-from-name: not-a-bool\nrecursive: true\n",
+			args:   []string{"--date-from-name=true"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "immich-go.yaml")
+			require.NoError(t, os.WriteFile(file, []byte(tc.config), 0o600))
+			cmd := &cobra.Command{Use: "from-folder"}
+			cmd.Flags().Bool("date-from-name", true, "")
+			cmd.Flags().Bool("ignore-sidecar-files", false, "")
+			recursive := cmd.Flags().Bool("recursive", false, "")
+			require.NoError(t, cmd.ParseFlags(tc.args))
+
+			cm := New()
+			require.NoError(t, cm.Init(file))
+			err := cm.ProcessCommand(cmd)
+			if len(tc.wantFlags) == 0 {
+				require.NoError(t, err)
+				assert.Equal(t, OriginCLI, cm.GetFlagOrigin(cmd, cmd.Flags().Lookup("date-from-name")))
+			}
+			for _, name := range tc.wantFlags {
+				require.ErrorContains(t, err, name)
+			}
+			assert.True(t, *recursive)
+		})
+	}
+}
+
+func TestProcessCommandAcceptsSavedInclusionDefaults(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "immich-go.yaml")
+	config := []byte("date-range: unset\ninclude-type: ''\n")
+	require.NoError(t, os.WriteFile(file, config, 0o600))
+	cmd := &cobra.Command{Use: "from-folder"}
+	var flags cliflags.InclusionFlags
+	flags.RegisterFlags(cmd.Flags(), "")
+
+	cm := New()
+	require.NoError(t, cm.Init(file))
+	require.NoError(t, cm.ProcessCommand(cmd))
+	assert.Equal(t, OriginConfigFile, cm.GetFlagOrigin(cmd, cmd.Flags().Lookup("date-range")))
+	assert.False(t, flags.DateRange.IsSet())
+	assert.Equal(t, OriginConfigFile, cm.GetFlagOrigin(cmd, cmd.Flags().Lookup("include-type")))
+	assert.Equal(t, cliflags.IncludeAll, flags.IncludedType)
+}
+
 func TestGetViperKey(t *testing.T) {
 	tests := []struct {
 		name     string

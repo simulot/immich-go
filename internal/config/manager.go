@@ -134,7 +134,11 @@ func (cm *ConfigurationManager) processFlagSet(cmd *cobra.Command, fs *pflag.Fla
 					value = strings.Join(cm.v.GetStringSlice(key), ",")
 				}
 			}
-			err = errors.Join(fs.Set(f.Name, value))
+			// Saved configs can contain a default placeholder the CLI parser rejects.
+			if flagErr := fs.Set(f.Name, value); flagErr != nil && value != f.DefValue {
+				err = errors.Join(err, flagErr)
+				return
+			}
 			// Determine origin
 			envKey := "IMMICH_GO_" + strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(key, ".", "_"), "-", "_"))
 			if os.Getenv(envKey) != "" {
