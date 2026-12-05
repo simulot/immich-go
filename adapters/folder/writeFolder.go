@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sync"
 
 	"github.com/simulot/immich-go/internal/assets"
 	"github.com/simulot/immich-go/internal/exif/sidecars/jsonsidecar"
@@ -15,20 +16,13 @@ import (
 	"github.com/simulot/immich-go/internal/fshelper/debugfiles"
 )
 
-// type minimalFSWriter interface {
-// 	fs.FS
-// 	fshelper.FSCanWrite
-// }
-
-type closer interface {
-	Close() error
-}
 type LocalAssetWriter struct {
 	WriteToFS  fs.FS
+	dirMu      sync.Mutex
 	createdDir map[string]struct{}
 }
 
-func NewLocalAssetWriter(fsys fs.FS, writeToPath string) (*LocalAssetWriter, error) {
+func NewLocalAssetWriter(fsys fs.FS) (*LocalAssetWriter, error) {
 	if _, ok := fsys.(fshelper.FSCanWrite); !ok {
 		return nil, errors.New("FS does not support writing")
 	}
@@ -38,32 +32,25 @@ func NewLocalAssetWriter(fsys fs.FS, writeToPath string) (*LocalAssetWriter, err
 	}, nil
 }
 
-func (w *LocalAssetWriter) WriteGroup(ctx context.Context, group *assets.Group) error {
-	var err error
+func (w *LocalAssetWriter) ensureDir(dir string) error {
+	w.dirMu.Lock()
+	defer w.dirMu.Unlock()
 
-	if fsys, ok := w.WriteToFS.(closer); ok {
-		defer fsys.Close()
+	if _, ok := w.createdDir[dir]; ok {
+		return nil
 	}
-	for _, a := range group.Assets {
-		select {
-		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
-		default:
-			err = errors.Join(err, w.WriteAsset(ctx, a))
-		}
+	if err := fshelper.MkdirAll(w.WriteToFS, dir, 0o755); err != nil {
+		return err
 	}
-	return err
+	w.createdDir[dir] = struct{}{}
+	return nil
 }
 
 func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) error {
 	base := a.Base
 	dir := w.pathOfAsset(a)
-	if _, ok := w.createdDir[dir]; !ok {
-		err := fshelper.MkdirAll(w.WriteToFS, dir, 0o755)
-		if err != nil {
-			return err
-		}
-		w.createdDir[dir] = struct{}{}
+	if err := w.ensureDir(dir); err != nil {
+		return err
 	}
 	select {
 	case <-ctx.Done():
