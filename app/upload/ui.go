@@ -256,7 +256,7 @@ func (uc *UpCmd) runUI(ctx context.Context, app *app.Application) error {
 
 func newModal(message string) tview.Primitive {
 	message += "\nYou can quit the program safely.\n\nPress the [enter] key to exit."
-	lines := strings.Count(message, "\n")
+	lines := strings.Count(message, "\n") + 1
 	// Returns a new primitive which puts the provided primitive in the center and
 	// sets its size to the given width and height.
 	modal := func(p tview.Primitive, width, height int) tview.Primitive {
