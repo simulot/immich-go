@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/simulot/immich-go/adapters"
@@ -343,7 +344,9 @@ func (fic *FromImmichCmd) getAssets(ctx context.Context, grpChan chan *assets.Gr
 		so.WithOnlyCity(fic.City)
 	}
 
-	if fic.OnlyNoAlbum {
+	// Explicit album IDs take precedence over --from-no-album.
+	onlyNoAlbum := fic.OnlyNoAlbum && len(fic.albumIDs) == 0
+	if onlyNoAlbum {
 		so.WithNotInAlbum()
 	} else {
 		so.WithAlbums(fic.albumIDs...)
@@ -361,10 +364,6 @@ func (fic *FromImmichCmd) getAssets(ctx context.Context, grpChan chan *assets.Gr
 		so.WithOnlyMake(fic.Make)
 	}
 
-	if len(fic.albumIDs) > 0 {
-		so.WithAlbums(fic.albumIDs...)
-	}
-
 	if len(fic.tagIDs) > 0 {
 		so.WithTags(fic.tagIDs...)
 	}
@@ -373,16 +372,25 @@ func (fic *FromImmichCmd) getAssets(ctx context.Context, grpChan chan *assets.Gr
 		so.WithPeople(fic.peopleIDs...)
 	}
 
+	albumSearch, canSearchAlbums := fic.client.Immich.(albumAssetSearch)
+	useAlbumIndex := !onlyNoAlbum && canSearchAlbums && fic.canIndexAlbums()
+	var loadAlbums sync.Once
+	var albumIndex map[string][]immich.AlbumSimplified
 	return fic.client.Immich.GetFilteredAssetsFn(ctx, so, func(a *immich.Asset) error {
 		// filters on data returned by the search API
 		if !fic.IncludePartners && a.OwnerID != fic.client.User.ID {
 			return nil
 		}
 
-		// Fetch details
-		a, err := fic.client.Immich.GetAssetInfo(ctx, a.ID)
-		if err = fic.app.ProcessError(err); err != nil {
-			return err
+		var err error
+		// Search normally omits tags. An explicit empty tags array is valid.
+		if a.Tags == nil || a.ExifInfo.FileSizeInByte <= 0 || a.ExifInfo.DateTimeOriginal.IsZero() ||
+			a.ID == "" || a.OriginalFileName == "" || a.Type == "" || a.Checksum == "" || a.FileModifiedAt.IsZero() {
+			details, err := fic.client.Immich.GetAssetInfo(ctx, a.ID)
+			if err != nil {
+				return fic.app.ProcessError(err)
+			}
+			a = details
 		}
 
 		asset := a.AsAsset()
@@ -409,10 +417,29 @@ func (fic *FromImmichCmd) getAssets(ctx context.Context, grpChan chan *assets.Gr
 		}
 		fic.processor.RecordAssetDiscovered(ctx, asset.File, int64(asset.FileSize), code)
 
-		// Transfer the album
-		simplifiedA, err := fic.client.Immich.GetAssetAlbums(ctx, a.ID)
-		if err = fic.app.ProcessError(err); err != nil {
-			return err
+		// The no-album search only returns assets without album memberships.
+		var simplifiedA []immich.AlbumSimplified
+		if !onlyNoAlbum {
+			indexed := false
+			if useAlbumIndex && albumIndexCovers(a) {
+				loadAlbums.Do(func() {
+					var indexErr error
+					albumIndex, indexErr = fic.indexAlbums(ctx, albumSearch)
+					if indexErr != nil {
+						fic.app.Log().Debug("Falling back to per-asset album lookup", "err", indexErr)
+					}
+				})
+				if albumIndex != nil {
+					simplifiedA = albumIndex[a.ID]
+					indexed = true
+				}
+			}
+			if !indexed {
+				simplifiedA, err = fic.client.Immich.GetAssetAlbums(ctx, a.ID)
+				if err = fic.app.ProcessError(err); err != nil {
+					return err
+				}
+			}
 		}
 
 		albums := immich.AlbumsFromAlbumSimplified(simplifiedA)

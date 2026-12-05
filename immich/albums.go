@@ -12,6 +12,7 @@ type AlbumSimplified struct {
 	ID          string `json:"id,omitempty"`
 	AlbumName   string `json:"albumName"`
 	Description string `json:"description,omitempty"`
+	AssetCount  *int   `json:"assetCount,omitempty"`
 	// OwnerID                    string    `json:"ownerId"`
 	// CreatedAt                  time.Time `json:"createdAt"`
 	// UpdatedAt                  time.Time `json:"updatedAt"`
@@ -19,7 +20,6 @@ type AlbumSimplified struct {
 	// SharedUsers                []string  `json:"sharedUsers"`
 	// Owner                      User      `json:"owner"`
 	// Shared                     bool      `json:"shared"`
-	// AssetCount                 int       `json:"assetCount"`
 	// LastModifiedAssetTimestamp time.Time `json:"lastModifiedAssetTimestamp"
 	AssetIds []string `json:"assetIds,omitempty"`
 }
@@ -104,10 +104,7 @@ func (ic *ImmichClient) GetAlbumInfo(ctx context.Context, id string, withoutAsse
 
 func (ic *ImmichClient) GetAlbumAssetIDs(ctx context.Context, albumID string) ([]string, error) {
 	ids := []string{}
-	query := &SearchMetadataQuery{
-		AlbumIds: []string{albumID},
-	}
-	err := ic.callSearchMetadata(ctx, query, func(a *Asset) error {
+	err := ic.GetAlbumAssets(ctx, albumID, func(a *Asset) error {
 		ids = append(ids, a.ID)
 		return nil
 	})
@@ -115,6 +112,11 @@ func (ic *ImmichClient) GetAlbumAssetIDs(ctx context.Context, albumID string) ([
 		return nil, err
 	}
 	return ids, nil
+}
+
+// GetAlbumAssets visits the assets returned by a paged album search.
+func (ic *ImmichClient) GetAlbumAssets(ctx context.Context, albumID string, visit func(*Asset) error) error {
+	return ic.callSearchMetadata(ctx, &SearchMetadataQuery{AlbumIds: []string{albumID}}, visit)
 }
 
 func (ic *ImmichClient) GetAssetsAlbums(ctx context.Context, id string) ([]assets.Album, error) {
