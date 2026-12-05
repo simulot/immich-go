@@ -1,7 +1,7 @@
 package httptrace
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -60,8 +60,7 @@ func (rt *roundTripTrace) Request(req *http.Request) io.ReadCloser {
 	rt.req.req = req
 	rt.req.contentType = req.Header.Get("Content-Type")
 	if req.Body != nil {
-		limit := getDumpLimit(rt.req.contentType)
-		rt.req.body = newDumpReader(req.Body, limit)
+		rt.req.body = newDumpReader(req.Body, rt.req.contentType)
 		return rt.req.body
 	}
 	return req.Body
@@ -105,8 +104,7 @@ func (rt *roundTripTrace) Response(resp *http.Response, err error) io.ReadCloser
 	rt.resp.resp = resp
 	rt.resp.contentType = resp.Header.Get("Content-Type")
 	if resp.Body != nil {
-		limit := getDumpLimit(rt.resp.contentType)
-		rt.resp.body = newDumpReader(resp.Body, limit)
+		rt.resp.body = newDumpReader(resp.Body, rt.resp.contentType)
 		return rt.resp.body
 	}
 	return resp.Body
@@ -167,24 +165,14 @@ func writeHeaders(headers http.Header) string {
 	return sb.String()
 }
 
-// getDumpLimit returns the appropriate dump limit based on content type
-func getDumpLimit(contentType string) int {
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return binaryDumpSize // Default to binary size for unknown types
-	}
-
-	switch {
-	case mediaType == jsonMediaType:
-		return 0 // No limit for JSON
-	case strings.HasPrefix(mediaType, "multipart/"):
-		return 0 // No limit for multipart to parse all parts
-	default:
-		return binaryDumpSize // 1KB for binary content
-	}
-}
-
 func writeBody(contentType string, body *dumpReader) string {
+	if body.multipart != nil {
+		if output, ok := <-body.multipart.result; ok {
+			return output
+		}
+		return "Body:\n  (empty)\n"
+	}
+
 	sb := strings.Builder{}
 	fmt.Fprintf(&sb, "Body:\n")
 
@@ -194,7 +182,7 @@ func writeBody(contentType string, body *dumpReader) string {
 		return sb.String()
 	}
 
-	mediaType, params, err := mime.ParseMediaType(contentType)
+	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		// Unknown content type, treat as binary
 		return writeBinaryBody(&sb, data, body.Truncated())
@@ -203,8 +191,6 @@ func writeBody(contentType string, body *dumpReader) string {
 	switch {
 	case mediaType == jsonMediaType:
 		return writeJSONBody(&sb, data)
-	case strings.HasPrefix(mediaType, "multipart/"):
-		return writeMultipartBody(&sb, data, params["boundary"])
 	default:
 		return writeBinaryBody(&sb, data, body.Truncated())
 	}
@@ -236,7 +222,32 @@ func writeBinaryBody(sb *strings.Builder, data []byte, truncated bool) string {
 	return sb.String()
 }
 
-func writeMultipartBody(sb *strings.Builder, data []byte, boundary string) string {
+type multipartDump struct {
+	writer *io.PipeWriter
+	result <-chan string
+}
+
+func newMultipartDump(boundary string) *multipartDump {
+	reader, writer := io.Pipe()
+	result := make(chan string, 1)
+	go func() {
+		defer close(result)
+		defer reader.Close()
+
+		buffered := bufio.NewReader(reader)
+		if _, err := buffered.Peek(1); err == io.EOF {
+			result <- "Body:\n  (empty)\n"
+			return
+		}
+
+		sb := strings.Builder{}
+		sb.WriteString("Body:\n")
+		result <- writeMultipartBody(&sb, buffered, boundary)
+	}()
+	return &multipartDump{writer: writer, result: result}
+}
+
+func writeMultipartBody(sb *strings.Builder, body io.Reader, boundary string) string {
 	sb.WriteString("  [Multipart]\n")
 
 	if boundary == "" {
@@ -244,7 +255,7 @@ func writeMultipartBody(sb *strings.Builder, data []byte, boundary string) strin
 		return sb.String()
 	}
 
-	reader := multipart.NewReader(bytes.NewReader(data), boundary)
+	reader := multipart.NewReader(body, boundary)
 	partNum := 1
 
 	for {
@@ -264,8 +275,16 @@ func writeMultipartBody(sb *strings.Builder, data []byte, boundary string) strin
 			fmt.Fprintf(sb, "  %s: %s\n", key, strings.Join(values, ", "))
 		}
 
-		// Read part content
-		partData, err := io.ReadAll(part)
+		textField := isSimpleFormField(part.Header.Get("Content-Disposition"), part.Header.Get("Content-Type"))
+		var preview io.Reader = part
+		if !textField {
+			preview = io.LimitReader(part, binaryDumpSize)
+		}
+		partData, err := io.ReadAll(preview)
+		var remaining int64
+		if err == nil && !textField {
+			remaining, err = io.Copy(io.Discard, part)
+		}
 		part.Close()
 
 		if err != nil {
@@ -273,12 +292,7 @@ func writeMultipartBody(sb *strings.Builder, data []byte, boundary string) strin
 			continue
 		}
 
-		// Determine if this is a text field or binary content
-		contentType := part.Header.Get("Content-Type")
-		disposition := part.Header.Get("Content-Disposition")
-
-		// Check if it's a form field (simple text)
-		if isSimpleFormField(disposition, contentType) {
+		if textField {
 			sb.WriteString("  Content:\n")
 			sb.WriteString("    ")
 			sb.Write(partData)
@@ -286,13 +300,12 @@ func writeMultipartBody(sb *strings.Builder, data []byte, boundary string) strin
 		} else {
 			// Binary content - show first 1KB as hex dump
 			sb.WriteString("  Content: [Binary - HexDump of first 1KB]\n")
-			dumpSize := min(len(partData), binaryDumpSize)
-			for l := range strings.Lines(hex.Dump(partData[:dumpSize])) {
+			for l := range strings.Lines(hex.Dump(partData)) {
 				sb.WriteString("    ")
 				sb.WriteString(l)
 			}
-			if len(partData) > binaryDumpSize {
-				fmt.Fprintf(sb, "    ... (%d more bytes)\n", len(partData)-binaryDumpSize)
+			if remaining > 0 {
+				fmt.Fprintf(sb, "    ... (%d more bytes)\n", remaining)
 			}
 		}
 
