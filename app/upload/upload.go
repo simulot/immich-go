@@ -74,6 +74,7 @@ type UpCmd struct {
 	adapter           adapters.Reader                      // the source of assets
 	DebugCounters     bool                                 // Enable CSV action counters per file
 	albumsCache       *cache.CollectionCache[assets.Album] // List of albums present on the server
+	albumIDsByTitle   map[string]string                    // First loaded album per title for title-only imports
 	tagsCache         *cache.CollectionCache[assets.Tag]   // List of tags present on the server
 	finished          bool                                 // the finish task has been run
 	pausedJobs        []string                             // Immich jobs paused by this run, to be resumed at the end
