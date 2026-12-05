@@ -22,9 +22,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const logTimestampLayout = "immich-go_2006-01-02_15-04-05"
+
 type Log struct {
 	Type  string `mapstructure:"type" json:"type" toml:"type" yaml:"type"`     // Log format : text|json
 	File  string `mapstructure:"file" json:"file" toml:"file" yaml:"file"`     // Log file name
+	Dir   string `mapstructure:"dir" json:"dir" toml:"dir" yaml:"dir"`         // Directory for generated log files
 	Level string `mapstructure:"level" json:"level" toml:"level" yaml:"level"` // Indicate the log level (string)
 
 	*slog.Logger             // Logger
@@ -40,44 +43,53 @@ type Log struct {
 func (log *Log) RegisterFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&log.Level, "log-level", "INFO", "Log level (DEBUG|INFO|WARN|ERROR), default INFO")
 	flags.StringVarP(&log.File, "log-file", "l", "", "Write log messages into the file")
+	flags.StringVar(&log.Dir, "log-dir", "", "Write a new timestamped log file in this directory (ignored with --log-file)")
 	flags.StringVar(&log.Type, "log-type", "text", "Log formatted  as text of JSON file")
 }
 
-// DefaultLogFile returns the default log file path
+// DefaultLogFile returns the default log file path.
 func DefaultLogFile() string {
+	name := time.Now().Format(logTimestampLayout) + ".log"
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
-		return time.Now().Format("immich-go_2006-01-02_15-04-05.log")
+		return name
 	}
-	return filepath.Join(cacheDir, "immich-go", time.Now().Format("immich-go_2006-01-02_15-04-05.log"))
+	return filepath.Join(cacheDir, "immich-go", name)
 }
 
 func (log *Log) OpenLogFile() error {
-	var w io.WriteCloser
+	if log.mainWriter != nil {
+		return nil
+	}
+	if err := log.sLevel.UnmarshalText([]byte(strings.ToUpper(log.Level))); err != nil {
+		return err
+	}
 
-	if log.File == "" {
-		log.File = DefaultLogFile()
+	path := log.File
+	if path == "" && log.Dir == "" {
+		path = DefaultLogFile()
 	}
-	if log.File != "" {
-		if log.mainWriter == nil {
-			dir := filepath.Dir(log.File)
-			err := os.MkdirAll(dir, 0o700)
-			if err != nil {
-				return err
-			}
-			w, err = os.OpenFile(log.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o664)
-			if err != nil {
-				return err
-			}
-			err = log.sLevel.UnmarshalText([]byte(strings.ToUpper(log.Level)))
-			if err != nil {
-				return err
-			}
-			log.Message("Log file: %s", log.File)
-		}
+	dir := log.Dir
+	if path != "" {
+		dir = filepath.Dir(path)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	var w *os.File
+	var err error
+	if path == "" {
+		w, err = os.CreateTemp(dir, time.Now().Format(logTimestampLayout)+"-*.log")
 	} else {
-		w = os.Stdout
+		w, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o664)
 	}
+	if err != nil {
+		return err
+	}
+
+	log.File = w.Name()
+	log.Message("Log file: %s", log.File)
 	log.setHandlers(w, nil)
 	loghelper.SetGlobalLogger(log.Logger)
 	return nil
