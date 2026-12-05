@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -88,8 +89,13 @@ func (cm *ConfigurationManager) processCommand(cmd *cobra.Command) error {
 	// First, record CLI origins
 	origins := make(map[string]string)
 	recordOrigins := func(f *pflag.Flag) {
+		if !f.Changed {
+			return
+		}
 		key := getViperKey(cmd, f)
-		if f.Changed {
+		if origin, ok := cm.origins[key]; ok {
+			origins[key] = origin
+		} else {
 			origins[key] = OriginCLI
 		}
 	}
@@ -121,14 +127,22 @@ func (cm *ConfigurationManager) processCommand(cmd *cobra.Command) error {
 func (cm *ConfigurationManager) processFlagSet(cmd *cobra.Command, fs *pflag.FlagSet, origins map[string]string) error {
 	var err error
 	fs.VisitAll(func(f *pflag.Flag) {
-		key := getViperKey(cmd, f)
+		owner := flagOwner(cmd, f)
+		key := commandFlagKey(owner, f.Name)
 		_ = cm.v.BindPFlag(key, f) // can't fail in this context
-		if !f.Changed && cm.v.IsSet(key) {
-			val := cm.v.Get(key)
+
+		valueKey := key
+		// Older versions read inherited flags from distant ancestors using
+		// the leaf command's key. Keep already-saved settings as a fallback.
+		if !f.Changed && owner != cmd && owner != cmd.Parent() && !cm.v.IsSet(key) {
+			valueKey = commandFlagKey(cmd, f.Name)
+		}
+		if !f.Changed && cm.v.IsSet(valueKey) {
+			val := cm.v.Get(valueKey)
 
 			err = errors.Join(fs.Set(f.Name, fmt.Sprintf("%v", val)))
 			// Determine origin
-			envKey := "IMMICH_GO_" + strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(key, ".", "_"), "-", "_"))
+			envKey := "IMMICH_GO_" + strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(valueKey, ".", "_"), "-", "_"))
 			if os.Getenv(envKey) != "" {
 				origins[key] = OriginEnvironment
 			} else {
@@ -141,32 +155,28 @@ func (cm *ConfigurationManager) processFlagSet(cmd *cobra.Command, fs *pflag.Fla
 	return err
 }
 
-// getViperKey generates a Viper key for a flag based on the command hierarchy.
-// For inherited flags (persistent flags from parent commands), it uses the parent's path.
-// For local flags, it uses the current command's path.
+// getViperKey names a flag in the section of the command that defines it.
 func getViperKey(cmd *cobra.Command, f *pflag.Flag) string {
-	isInherited := cmd.Parent() != nil && cmd.Parent().PersistentFlags().Lookup(f.Name) != nil
-	if isInherited {
-		// Use parent path
-		path := []string{}
-		for c := cmd.Parent(); c.Parent() != nil; c = c.Parent() {
-			path = append([]string{c.Name()}, path...)
+	return commandFlagKey(flagOwner(cmd, f), f.Name)
+}
+
+func flagOwner(cmd *cobra.Command, f *pflag.Flag) *cobra.Command {
+	for ancestor := cmd.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+		// A local flag can shadow a persistent flag with the same name.
+		if ancestor.PersistentFlags().Lookup(f.Name) == f {
+			return ancestor
 		}
-		if len(path) > 0 {
-			return strings.Join(path, ".") + "." + f.Name
-		}
-		return f.Name
-	} else {
-		// Use current path
-		path := []string{}
-		for c := cmd; c.Parent() != nil; c = c.Parent() {
-			path = append([]string{c.Name()}, path...)
-		}
-		if len(path) > 0 {
-			return strings.Join(path, ".") + "." + f.Name
-		}
-		return f.Name
 	}
+	return cmd
+}
+
+func commandFlagKey(cmd *cobra.Command, name string) string {
+	path := []string{name}
+	for c := cmd; c.Parent() != nil; c = c.Parent() {
+		path = append(path, c.Name())
+	}
+	slices.Reverse(path)
+	return strings.Join(path, ".")
 }
 
 // GetFlagOrigin returns the origin source of a flag's value.
