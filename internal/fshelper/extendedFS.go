@@ -104,9 +104,9 @@ func Readlink(fsys fs.FS, name string) (string, error) {
 	return "", errors.New("readlink not supported")
 }
 
-func WriteFile(fsys fs.FS, name string, r io.Reader) error {
+func WriteFile(fsys fs.FS, name string, r io.Reader, perm fs.FileMode) error {
 	if fsys, ok := fsys.(FSCanWrite); ok {
-		f, err := fsys.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o644)
+		f, err := fsys.OpenFile(name, os.O_CREATE|os.O_WRONLY, perm)
 		if err != nil {
 			return err
 		}
