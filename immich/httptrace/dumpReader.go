@@ -3,6 +3,8 @@ package httptrace
 import (
 	"bytes"
 	"io"
+	"mime"
+	"strings"
 	"sync"
 )
 
@@ -18,28 +20,40 @@ type dumpReader struct {
 	rc        io.ReadCloser
 	limit     int
 	buffer    *bytes.Buffer
+	multipart *multipartDump
 	truncated bool
 	closed    sync.WaitGroup
 	done      bool // Track if buffer has been returned to pool
 }
 
-func newDumpReader(rc io.ReadCloser, limit int) *dumpReader {
-	// Get a buffer from the pool and ensure it's clean
-	buffer := bufferPool.Get().(*bytes.Buffer)
-	buffer.Reset() // clear any previous content
-
-	dr := dumpReader{
-		limit:  limit,
-		rc:     rc,
-		buffer: buffer,
-	}
+func newDumpReader(rc io.ReadCloser, contentType string) *dumpReader {
+	dr := &dumpReader{rc: rc}
 	dr.closed.Add(1)
-	return &dr
+
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err == nil && strings.HasPrefix(mediaType, "multipart/") {
+		dr.multipart = newMultipartDump(params["boundary"])
+		return dr
+	}
+
+	if err != nil || mediaType != jsonMediaType {
+		dr.limit = binaryDumpSize
+	}
+	dr.buffer = bufferPool.Get().(*bytes.Buffer)
+	dr.buffer.Reset()
+	return dr
 }
 
 func (dr *dumpReader) Read(p []byte) (int, error) {
 	// First read from the underlying reader without holding the lock
 	n, err := dr.rc.Read(p)
+	if dr.multipart != nil {
+		if n > 0 {
+			// A finished or malformed trace must not interrupt the original stream.
+			_, _ = dr.multipart.writer.Write(p[:n])
+		}
+		return n, err
+	}
 
 	if n > 0 && !dr.done {
 		// Only acquire lock if we have data to write and haven't returned buffer yet
@@ -68,6 +82,9 @@ func (dr *dumpReader) Read(p []byte) (int, error) {
 
 func (dr *dumpReader) Close() error {
 	defer dr.closed.Done()
+	if dr.multipart != nil {
+		defer dr.multipart.writer.Close()
+	}
 	return dr.rc.Close()
 }
 
