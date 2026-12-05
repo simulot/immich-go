@@ -31,6 +31,8 @@ import (
 
 // ImportFlags represents the command-line flags for the Google Photos takeout import command.
 type TakeoutCmd struct {
+	adapters.BrowseResult
+
 	// CLI FLags
 	CreateAlbums       bool
 	ImportFromAlbum    string

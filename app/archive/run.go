@@ -1,7 +1,9 @@
 package archive
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/simulot/immich-go/adapters"
@@ -15,7 +17,8 @@ import (
 
 func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 	// ready to run
-	ctx := cmd.Context()
+	ctx, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
 	log := ac.app.Log()
 	log.Info("in ArchiveCmd.Run", "archivePath", ac.ArchivePath)
 
@@ -40,14 +43,25 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 	}
 
 	gChan := adapter.Browse(ctx)
+	var firstErr error
 	errCount := 0
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		case g, ok := <-gChan:
 			if !ok {
-				return nil
+				if err := context.Cause(ctx); err != nil {
+					return err
+				}
+				var writeErr error
+				if firstErr != nil {
+					writeErr = fmt.Errorf("archive write failures (%d): %w", errCount, firstErr)
+				}
+				if reader, ok := adapter.(interface{ BrowseError() error }); ok {
+					return errors.Join(writeErr, reader.BrowseError())
+				}
+				return writeErr
 			}
 			for _, a := range g.Assets {
 				err := ac.dest.WriteAsset(ctx, a)
@@ -57,10 +71,11 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 				if err != nil {
 					ac.app.FileProcessor().RecordAssetError(ctx, a.File, int64(a.FileSize), fileevent.ErrorFileAccess, err)
 					errCount++
-					if errCount > 5 {
-						err := errors.New("too many errors, aborting")
-						log.Error(err.Error())
-						return err
+					if firstErr == nil {
+						firstErr = err
+					}
+					if stopErr := ac.app.ProcessError(err); stopErr != nil {
+						return stopErr
 					}
 				} else {
 					// Asset successfully archived

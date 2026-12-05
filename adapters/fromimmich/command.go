@@ -24,6 +24,8 @@ import (
 
 // TODO add Locked folder option
 type FromImmichCmd struct {
+	adapters.BrowseResult
+
 	// CLI flags
 	client          app.Client
 	Albums          []string
@@ -300,9 +302,8 @@ func (fic *FromImmichCmd) Browse(ctx context.Context) chan *assets.Group {
 		defer close(gOut)
 
 		err := fic.getAssets(ctx, gOut)
-		if err = fic.app.ProcessError(err); err != nil {
-			return
-		}
+		fic.RecordBrowseError(err)
+		_ = fic.app.ProcessError(err)
 	}()
 	return gOut
 }

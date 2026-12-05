@@ -131,8 +131,9 @@ func (ifc *ImportFolderCmd) concurrentParseDir(ctx context.Context, fsys fs.FS, 
 		err := ifc.parseDir(ctx, fsys, dir, gOut)
 		if err != nil {
 			ifc.app.Log().Error(err.Error())
-			cancel(err)
+			ifc.RecordBrowseError(err)
 		}
+		cancel(err)
 	})
 }
 

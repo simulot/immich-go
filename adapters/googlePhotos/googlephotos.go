@@ -74,22 +74,22 @@ func (toc *TakeoutCmd) Browse(ctx context.Context) chan *assets.Group {
 	ctx, cancel := context.WithCancelCause(ctx)
 	gOut := make(chan *assets.Group)
 	go func() {
-		defer close(gOut)
+		var err error
+		defer func() {
+			toc.RecordBrowseError(err)
+			cancel(err)
+			close(gOut)
+		}()
 
 		for _, w := range toc.fsyss {
-			err := toc.passOneFsWalk(ctx, w)
-			if err != nil {
-				cancel(err)
+			if err = toc.passOneFsWalk(ctx, w); err != nil {
 				return
 			}
 		}
-		err := toc.solvePuzzle(ctx)
-		if err != nil {
-			cancel(err)
+		if err = toc.solvePuzzle(ctx); err != nil {
 			return
 		}
 		err = toc.passTwo(ctx, gOut)
-		cancel(err)
 	}()
 	return gOut
 }
