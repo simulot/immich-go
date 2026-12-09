@@ -8,7 +8,7 @@ This document covers the technical aspects of how Immich-Go processes files, han
 Immich-go supports same formats as Immich supports, among them:
 
 #### Image Formats
-- **JPEG**: `.jpg`, `.jpeg`
+- **JPEG**: `.jpg`, `.jpeg`, `.jfif`
 - **HEIC/HEIF**: `.heic`, `.heif` (Apple formats)
 - **RAW Formats**: `.dng`, `.cr2`, `.cr3`, `.arw`, `.raf`, `.nef`, `.nrw`, `.rw2`, `.orf`
 - **Other**: `.png`, `.gif`, `.bmp`, `.tiff`, `.webp`
