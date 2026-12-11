@@ -134,12 +134,15 @@ api-trace = false
 client-timeout = '20m'
 device-uuid = 'HOSTNAME'
 dry-run = false
+include-external-library = false
 manage-burst = 'NoStack'
 manage-epson-fastfoto = false
 manage-heic-jpeg = 'NoStack'
 manage-raw-jpeg = 'NoStack'
+no-replace = false
 no-ui = false
 overwrite = false
+overwrite-threshold = 0
 pause-immich-jobs = true
 server = 'https://immich.app'
 session-tag = false
@@ -450,12 +453,15 @@ upload:
     include-type: ""
     into-album: ""
     recursive: true
+  include-external-library: false
   manage-burst: NoStack
   manage-epson-fastfoto: false
   manage-heic-jpeg: NoStack
   manage-raw-jpeg: NoStack
+  no-replace: false
   no-ui: false
   overwrite: false
+  overwrite-threshold: 0
   pause-immich-jobs: true
   server: https://immich.app
   session-tag: false
@@ -687,12 +693,15 @@ upload:
       "into-album": "",
       "recursive": true
     },
+    "include-external-library": false,
     "manage-burst": "NoStack",
     "manage-epson-fastfoto": false,
     "manage-heic-jpeg": "NoStack",
     "manage-raw-jpeg": "NoStack",
+    "no-replace": false,
     "no-ui": false,
     "overwrite": false,
+    "overwrite-threshold": 0,
     "pause-immich-jobs": true,
     "server": "https://immich.app",
     "session-tag": false,
