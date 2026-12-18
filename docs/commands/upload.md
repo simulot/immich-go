@@ -36,6 +36,9 @@ All upload sub-commands require these connection parameters:
 | `--dry-run`           | `false`   | Simulate upload without actual transfers                            |
 | `--concurrent-tasks`  | CPU cores | Number of parallel tasks (1-20)                                     |
 | `--overwrite`         | `false`   | Replace existing files on server                                    |
+| `--overwrite-threshold` | `0` bytes | Minimum local size increase required for automatic replacement     |
+| `--no-replace`        | `false`   | Never replace an existing server asset                              |
+| `--include-external-library` | `false` | Match against assets in external libraries                           |
 | `--pause-immich-jobs` | `true`    | Pause server jobs during upload                                     |
 | `--on-errors`         | `stop`    | Action on errors: `stop`, `continue`, or tolerated number of errors |
 

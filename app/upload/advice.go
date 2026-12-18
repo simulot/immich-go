@@ -136,7 +136,7 @@ func (ii *immichIndex) add(a *assets.Asset, local bool) *assets.Asset {
 		panic("asset checksum is empty")
 	}
 
-	if _, ok := ii.byChecksum.Load(a.Checksum); ok {
+	if _, ok := ii.byChecksum.Load(a.Checksum); ok && local {
 		panic("asset checksum already exists")
 	}
 
@@ -146,7 +146,9 @@ func (ii *immichIndex) add(a *assets.Asset, local bool) *assets.Asset {
 
 	atomic.AddInt64(&ii.assetNumber, 1)
 	ii.immichAssets.Store(a.ID, a)
-	ii.byChecksum.Store(a.Checksum, a)
+	if _, ok := ii.byChecksum.Load(a.Checksum); !ok {
+		ii.byChecksum.Store(a.Checksum, a)
+	}
 	filename := a.OriginalFileName
 
 	if local {
@@ -320,6 +322,14 @@ func (ii *immichIndex) adviceForceUpload(sa *assets.Asset) *Advice {
 	}
 }
 
+func (ii *immichIndex) adviceSkipReplacement(sa *assets.Asset, message string) *Advice {
+	return &Advice{
+		Advice:      BetterOnServer,
+		Message:     message,
+		ServerAsset: sa,
+	}
+}
+
 // ShouldUpload check if the server has this asset
 //
 // The server may have different assets with the same name. This happens with photos produced by digital cameras.
@@ -404,10 +414,14 @@ func (ii *immichIndex) ShouldUpload(la *assets.Asset, upCmd *UpCmd, siblings ...
 			compareSize := size - int64(sa.FileSize)
 
 			switch {
+			case compareDate == 0 && upCmd.NoReplace:
+				return ii.adviceSkipReplacement(sa, fmt.Sprintf("Not replacing existing server asset %q because --no-replace is set.", sa.OriginalFileName)), nil
 			case compareDate == 0 && upCmd.Overwrite:
 				return ii.adviceForceUpload(sa), nil
 			case compareDate == 0 && compareSize == 0:
 				return ii.adviceSameOnServer(sa), nil
+			case compareDate == 0 && compareSize > 0 && compareSize < upCmd.OverwriteThreshold:
+				return ii.adviceSkipReplacement(sa, fmt.Sprintf("Not replacing %q: local file is only %s larger than the server copy, below the %s threshold.", sa.OriginalFileName, formatBytes(compareSize), formatBytes(upCmd.OverwriteThreshold))), nil
 			case compareDate == 0 && compareSize > 0:
 				return ii.adviceSmallerOnServer(sa), nil
 			case compareDate == 0 && compareSize < 0:

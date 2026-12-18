@@ -23,6 +23,62 @@ func localAsset(fileName string, size int64, checksum string, date time.Time) *a
 	}
 }
 
+func TestAssetIndexAllowsDuplicateServerChecksums(t *testing.T) {
+	index := newAssetIndex()
+	first := &assets.Asset{ID: "first", OriginalFileName: "same.jpg", Checksum: "same-checksum"}
+	second := &assets.Asset{ID: "second", OriginalFileName: "same.jpg", Checksum: "same-checksum"}
+
+	index.add(first, false)
+	index.add(second, false)
+
+	if index.getByID("first") == nil || index.getByID("second") == nil {
+		t.Fatal("both server assets should remain indexed by ID")
+	}
+	if got, ok := index.byName.Load("same.jpg"); !ok || len(got) != 2 {
+		t.Fatalf("expected both server assets in filename index, got %v", got)
+	}
+	if got, ok := index.byChecksum.Load("same-checksum"); !ok || got != first {
+		t.Fatal("checksum lookup should keep the first indexed server asset")
+	}
+}
+
+func TestShouldUpload_replacementOptions(t *testing.T) {
+	date := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		localSize int64
+		threshold int64
+		overwrite bool
+		noReplace bool
+		want      AdviceCode
+	}{
+		{name: "no-replace skips larger local file", localSize: 2000, noReplace: true, want: BetterOnServer},
+		{name: "no-replace takes precedence over overwrite", localSize: 2000, overwrite: true, noReplace: true, want: BetterOnServer},
+		{name: "below threshold keeps server copy", localSize: 1499, threshold: 500, want: BetterOnServer},
+		{name: "threshold boundary allows replacement", localSize: 1500, threshold: 500, want: SmallerOnServer},
+		{name: "overwrite bypasses threshold", localSize: 1100, threshold: 500, overwrite: true, want: ForceUpload},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := serverAsset("server", 1000, "server-checksum", date)
+			local := localAsset("X.jpg", tc.localSize, "local-checksum", date)
+			index := newAssetIndex()
+			index.add(server, false)
+
+			advice, err := index.ShouldUpload(local, &UpCmd{
+				Overwrite:          tc.overwrite,
+				OverwriteThreshold: tc.threshold,
+				NoReplace:          tc.noReplace,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if advice.Advice != tc.want {
+				t.Fatalf("got %s (%s), want %s", advice.Advice, advice.Message, tc.want)
+			}
+		})
+	}
+}
+
 func TestShouldUpload_editedSiblingIsNotAServerVariant(t *testing.T) {
 	date := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
 

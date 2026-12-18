@@ -55,12 +55,15 @@ type UpCmd struct {
 	// Cli flags
 
 	shared.StackOptions
-	client     app.Client
-	NoUI       bool // Disable UI
-	Overwrite  bool // Always overwrite files on the server with local versions
-	Tags       []string
-	SessionTag bool
-	session    string // Session tag value
+	client                 app.Client
+	NoUI                   bool  // Disable UI
+	Overwrite              bool  // Always overwrite files on the server with local versions
+	OverwriteThreshold     int64 // Minimum local size increase required to replace a server asset
+	NoReplace              bool  // Never replace an existing server asset
+	IncludeExternalLibrary bool  // Match against assets in external libraries
+	Tags                   []string
+	SessionTag             bool
+	session                string // Session tag value
 
 	// Upload command state
 	// Filters           []filters.Filter
@@ -84,6 +87,9 @@ func (uc *UpCmd) RegisterFlags(flags *pflag.FlagSet) {
 	uc.client.RegisterFlags(flags, "")
 	flags.BoolVar(&uc.NoUI, "no-ui", false, "Disable the user interface")
 	flags.BoolVar(&uc.Overwrite, "overwrite", false, "Always overwrite files on the server with local versions")
+	flags.Int64Var(&uc.OverwriteThreshold, "overwrite-threshold", 0, "Minimum size increase in bytes required to replace a server asset")
+	flags.BoolVar(&uc.NoReplace, "no-replace", false, "Never replace an existing asset on the server")
+	flags.BoolVar(&uc.IncludeExternalLibrary, "include-external-library", false, "Match files against assets in external libraries")
 	flags.StringSliceVar(&uc.Tags, "tag", nil, "Add tags to the imported assets. Can be specified multiple times. Hierarchy is supported using a / separator (e.g. 'tag1/subtag1')")
 	flags.BoolVar(&uc.SessionTag, "session-tag", false, "Tag uploaded photos with a tag \"{immich-go}/YYYY-MM-DD HH-MM-SS\"")
 
@@ -140,6 +146,9 @@ func NewUploadCommand(ctx context.Context, app *app.Application) *cobra.Command 
 // Run is called back by the actual asset reader
 func (uc *UpCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 	uc.Mode = UpModeFolder // TODO
+	if uc.OverwriteThreshold < 0 {
+		return fmt.Errorf("--overwrite-threshold must be non-negative")
+	}
 
 	// ready to run
 	ctx := cmd.Context()
