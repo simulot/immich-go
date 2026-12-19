@@ -136,8 +136,23 @@ immich-go upload from-google-photos [options] <takeout-path>
 | ------------------------- | ------- | ---------------------------------- |
 | `-u, --include-unmatched` | `false` | Import files without JSON metadata |
 | `-a, --include-archived`  | `true`  | Import archived photos             |
+| `--include-locked`        | `true`  | Import locked photos               |
 | `-t, --include-trashed`   | `false` | Import trashed photos              |
 | `-p, --include-partner`   | `true`  | Import partner's photos            |
+
+### Locked Photos
+
+Photos from the Google Photos locked folder go to the Immich locked folder. Use `--include-locked=false` to skip them.
+
+Once a photo is locked, Immich gives API keys no access to it: immich-go can't change its metadata, tags or stacks anymore. So locked photos are moved to the locked folder in one batch at the end of the run:
+
+1. New locked photos are uploaded as hidden photos. They don't show up on the timeline.
+2. Their date, description, GPS position, tags and stacks are set like for any other photo.
+3. At the end of the run, they are moved to the locked folder. The report counts them as `moved to locked folder`.
+
+Photos already on the server are moved to the locked folder the same way, unless they belong to an album: Immich removes locked photos from albums. They are left untouched and counted as `lock skipped`. Locked photos are not added to albums.
+
+If the run stops before the end, the photos stay hidden. Run the same command again: they are found on the server and moved to the locked folder.
 
 ### Album Options
 
@@ -192,7 +207,7 @@ immich-go upload from-icloud [options] <icloud-path>
 # Basic iCloud import
 immich-go upload from-icloud --server=http://localhost:2283 --api-key=your-key /path/to/icloud-export
 
-# Include memories as albums  
+# Include memories as albums
 immich-go upload from-icloud --memories --server=http://localhost:2283 --api-key=your-key /path/to/icloud-export
 ```
 

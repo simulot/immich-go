@@ -119,6 +119,7 @@ func (uc *UpCmd) finishing(ctx context.Context) error {
 	// do waiting operations
 	uc.albumsCache.Close()
 	uc.tagsCache.Close()
+	uc.lockQueuedAssets(ctx)
 
 	// Resume the immich background jobs paused by this run, if any
 	err := uc.resumeJobs(ctx)
@@ -482,6 +483,12 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 		a.Close() // Close and clean resources linked to the local asset
 	}()
 
+	// Immich doesn't accept locked assets in albums, and a rejected batch would hurt the other assets
+	if a.Visibility == assets.VisibilityLocked && len(a.Albums) > 0 {
+		uc.app.Log().Info("locked asset is not added to albums", "file", a.File, "albums", len(a.Albums))
+		a.Albums = nil
+	}
+
 	var siblings []*assets.Asset
 	if g != nil {
 		siblings = g.Assets
@@ -532,6 +539,7 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 		// Record as processed - duplicate on server
 		uc.app.FileProcessor().RecordNonAsset(ctx, a.File, int64(a.FileSize), fileevent.DiscardedServerDuplicate)
 		uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedMetadataUpdated)
+		uc.ensureLocked(ctx, a, advice.ServerAsset)
 		uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
 		uc.manageAssetTags(ctx, a)
 
@@ -539,6 +547,7 @@ func (uc *UpCmd) handleAsset(ctx context.Context, a *assets.Asset, g *assets.Gro
 		a.ID = advice.ServerAsset.ID
 		// Record as discarded - server has better version
 		uc.app.FileProcessor().RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.ProcessedMetadataUpdated, advice.Message)
+		uc.ensureLocked(ctx, a, advice.ServerAsset)
 		uc.manageAssetAlbums(ctx, a.File, a.ID, a.Albums)
 		uc.manageAssetTags(ctx, a)
 	case ForceUpload:
@@ -603,6 +612,9 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 		uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedUploadSuccess)
 	}
 	a.ID = ar.ID
+	if ar.Status != immich.UploadDuplicate && a.Visibility == assets.VisibilityLocked {
+		uc.toLock.add(a.ID, a.File) // uploaded hidden until the end of the run
+	}
 
 	// // DEBGUG
 	//  if theID, ok := uc.assetIndex.byI
@@ -633,6 +645,14 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 // replaceAsset replaces an asset on the server. It uploads the new asset, copies the metadata from the old one and deletes the old one.
 // https://github.com/immich-app/immich/pull/23172#issue-3542430029
 func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.Asset) error {
+	// The new asset gets the albums of the old one, and Immich removes locked assets from albums
+	if newAsset.Visibility == assets.VisibilityLocked {
+		if reason := lockBlocker(ctx, uc.client.Immich, oldAsset.ID); reason != "" {
+			uc.app.FileProcessor().Logger().Record(ctx, fileevent.ProcessedLockSkipped, newAsset.File, "reason", reason)
+			newAsset.Visibility = assets.VisibilityUnknown
+		}
+	}
+
 	// 1. Upload the new asset
 	ar, err := uc.client.Immich.AssetUpload(ctx, newAsset)
 	if err != nil {
@@ -663,6 +683,9 @@ func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.As
 		return err // Must signal the error to the caller
 	}
 	uc.assetIndex.replaceAsset(newAsset, oldAsset)
+	if newAsset.Visibility == assets.VisibilityLocked {
+		uc.toLock.add(newAsset.ID, newAsset.File) // uploaded hidden until the end of the run
+	}
 	// Record successful upgrade
 	// uc.app.FileProcessor().RecordAssetProcessed(ctx, newAsset.File, int64(newAsset.FileSize), fileevent.ProcessedUploadUpgraded)
 	return nil
