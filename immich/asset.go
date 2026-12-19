@@ -144,6 +144,7 @@ const (
 	StatusDuplicate = "duplicate"
 )
 
+// AssetUpload uploads the asset. A locked asset is uploaded hidden: the caller locks it with SetAssetsVisibility.
 func (ic *ImmichClient) AssetUpload(ctx context.Context, la *assets.Asset) (AssetResponse, error) {
 	return ic.uploadAsset(ctx, la, EndPointAssetUpload, "")
 }

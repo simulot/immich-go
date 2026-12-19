@@ -146,7 +146,10 @@ func (ic *ImmichClient) prepareCallValues(la *assets.Asset, s fs.FileInfo, ext, 
 	callValues["duration"] = "0"
 	callValues["isReadOnly"] = "false"
 	switch {
-	case la.Visibility == assets.VisibilityLocked, la.Visibility == assets.VisibilityArchive:
+	case la.Visibility == assets.VisibilityLocked:
+		// API keys can't modify a locked asset: it is uploaded hidden, the caller locks it with SetAssetsVisibility once done
+		callValues["visibility"] = string(assets.VisibilityHidden)
+	case la.Visibility == assets.VisibilityArchive:
 		callValues["visibility"] = string(la.Visibility)
 	case la.Archived: // sources that don't set Visibility, like from-immich
 		callValues["visibility"] = "archive"

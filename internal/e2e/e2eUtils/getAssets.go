@@ -3,6 +3,8 @@ package e2eutils
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 )
 
 // Asset represents a simplified Immich asset returned from search
@@ -57,10 +59,11 @@ func GetAllStacks(email, password string) ([]*Stack, error) {
 
 // SearchMetadataRequest represents the request body for /search/metadata
 type SearchMetadataRequest struct {
-	Page        int  `json:"page"`
-	Size        int  `json:"size"`
-	WithExif    bool `json:"withExif"`
-	WithStacked bool `json:"withStacked"`
+	Page        int    `json:"page"`
+	Size        int    `json:"size"`
+	WithExif    bool   `json:"withExif"`
+	WithStacked bool   `json:"withStacked"`
+	Visibility  string `json:"visibility,omitempty"`
 }
 
 // SearchMetadataResponse represents the response from /search/metadata
@@ -89,45 +92,128 @@ func GetAllAssets(email, password string) (map[string]*Asset, error) {
 }
 
 // GetAllAssetList retrieves all assets for a user using the search/metadata endpoint, in the
-// server's order.
+// server's order. Locked assets are not returned.
 func GetAllAssetList(email, password string) ([]*Asset, error) {
-	// Login to get access token
 	token, err := UserLogin(email, password)
 	if err != nil {
 		return nil, fmt.Errorf("failed to login: %w", err)
 	}
+	return searchAssets(token, "")
+}
 
+// GetLockedAssetList retrieves the assets of the user's locked folder.
+func GetLockedAssetList(email, password, pinCode string) ([]*Asset, error) {
+	token, err := unlockedSession(email, password, pinCode)
+	if err != nil {
+		return nil, err
+	}
+	return searchAssets(token, "locked")
+}
+
+// GetLockedAssetTags returns the tag values of an asset of the user's locked folder.
+func GetLockedAssetTags(email, password, pinCode, assetID string) ([]string, error) {
+	token, err := unlockedSession(email, password, pinCode)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := get(getAPIURL()+"/assets/"+url.PathEscape(assetID), token)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the asset: %w", err)
+	}
+	defer resp.Body.Close()
+	var asset struct {
+		Tags []struct {
+			Value string `json:"value"`
+		} `json:"tags"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&asset); err != nil {
+		return nil, fmt.Errorf("failed to decode the asset: %w", err)
+	}
+	values := make([]string, len(asset.Tags))
+	for i, t := range asset.Tags {
+		values[i] = t.Value
+	}
+	return values, nil
+}
+
+// unlockedSession logs in and unlocks the session with the PIN code, which is set up first when the
+// user has none. Immich returns locked assets only to an unlocked session.
+func unlockedSession(email, password, pinCode string) (Token, error) {
+	token, err := UserLogin(email, password)
+	if err != nil {
+		return "", fmt.Errorf("failed to login: %w", err)
+	}
+	pin := struct {
+		PinCode string `json:"pinCode"`
+	}{PinCode: pinCode}
+	setupErr := closeBody(post(getAPIURL()+"/auth/pin-code", &pin, token))
+	if err := closeBody(post(getAPIURL()+"/auth/session/unlock", &pin, token)); err != nil {
+		return "", fmt.Errorf("failed to unlock the session: %w (PIN setup: %v)", err, setupErr)
+	}
+	return token, nil
+}
+
+// GetAssetAlbumNames returns the names of the albums holding the asset.
+func GetAssetAlbumNames(email, password, assetID string) ([]string, error) {
+	token, err := UserLogin(email, password)
+	if err != nil {
+		return nil, fmt.Errorf("failed to login: %w", err)
+	}
+	resp, err := get(getAPIURL()+"/albums?assetId="+url.QueryEscape(assetID), token)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get albums: %w", err)
+	}
+	defer resp.Body.Close()
+	var albums []struct {
+		AlbumName string `json:"albumName"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&albums); err != nil {
+		return nil, fmt.Errorf("failed to decode albums: %w", err)
+	}
+	names := make([]string, len(albums))
+	for i, a := range albums {
+		names[i] = a.AlbumName
+	}
+	return names, nil
+}
+
+func closeBody(resp *http.Response, err error) error {
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// searchAssets pages through search/metadata. An empty visibility uses the server's default.
+func searchAssets(token Token, visibility string) ([]*Asset, error) {
 	list := []*Asset{}
-	page := 1
-	pageSize := 1000
+	request := SearchMetadataRequest{
+		Page:        1,
+		Size:        1000,
+		WithExif:    false, // We don't need exifInfo
+		WithStacked: true,
+		Visibility:  visibility,
+	}
 
 	for {
-		request := SearchMetadataRequest{
-			Page:        page,
-			Size:        pageSize,
-			WithExif:    false, // We don't need exifInfo
-			WithStacked: true,
-		}
-
 		resp, err := post(getAPIURL()+"/search/metadata", &request, token)
 		if err != nil {
-			return nil, fmt.Errorf("failed to search assets (page %d): %w", page, err)
+			return nil, fmt.Errorf("failed to search assets (page %d): %w", request.Page, err)
 		}
-		defer resp.Body.Close()
 
 		var searchResp SearchMetadataResponse
 		err = json.NewDecoder(resp.Body).Decode(&searchResp)
+		resp.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode search response: %w", err)
 		}
 
 		list = append(list, searchResp.Assets.Items...)
 
-		// Check if there are more pages
 		if searchResp.Assets.NextPage == 0 {
 			break
 		}
-		page = searchResp.Assets.NextPage
+		request.Page = searchResp.Assets.NextPage
 	}
 
 	return list, nil

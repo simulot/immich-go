@@ -119,6 +119,7 @@ func (uc *UpCmd) finishing(ctx context.Context) error {
 	// do waiting operations
 	uc.albumsCache.Close()
 	uc.tagsCache.Close()
+	uc.lockQueuedAssets(ctx)
 
 	// Resume the immich background jobs paused by this run, if any
 	err := uc.resumeJobs(ctx)
@@ -611,6 +612,9 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 		uc.app.FileProcessor().RecordAssetProcessed(ctx, a.File, int64(a.FileSize), fileevent.ProcessedUploadSuccess)
 	}
 	a.ID = ar.ID
+	if ar.Status != immich.UploadDuplicate && a.Visibility == assets.VisibilityLocked {
+		uc.toLock.add(a.ID, a.File) // uploaded hidden until the end of the run
+	}
 
 	// // DEBGUG
 	//  if theID, ok := uc.assetIndex.byI
@@ -641,6 +645,14 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 // replaceAsset replaces an asset on the server. It uploads the new asset, copies the metadata from the old one and deletes the old one.
 // https://github.com/immich-app/immich/pull/23172#issue-3542430029
 func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.Asset) error {
+	// The new asset gets the albums of the old one, and Immich removes locked assets from albums
+	if newAsset.Visibility == assets.VisibilityLocked {
+		if reason := lockBlocker(ctx, uc.client.Immich, oldAsset.ID); reason != "" {
+			uc.app.FileProcessor().Logger().Record(ctx, fileevent.ProcessedLockSkipped, newAsset.File, "reason", reason)
+			newAsset.Visibility = assets.VisibilityUnknown
+		}
+	}
+
 	// 1. Upload the new asset
 	ar, err := uc.client.Immich.AssetUpload(ctx, newAsset)
 	if err != nil {
@@ -671,6 +683,9 @@ func (uc *UpCmd) replaceAsset(ctx context.Context, newAsset, oldAsset *assets.As
 		return err // Must signal the error to the caller
 	}
 	uc.assetIndex.replaceAsset(newAsset, oldAsset)
+	if newAsset.Visibility == assets.VisibilityLocked {
+		uc.toLock.add(newAsset.ID, newAsset.File) // uploaded hidden until the end of the run
+	}
 	// Record successful upgrade
 	// uc.app.FileProcessor().RecordAssetProcessed(ctx, newAsset.File, int64(newAsset.FileSize), fileevent.ProcessedUploadUpgraded)
 	return nil

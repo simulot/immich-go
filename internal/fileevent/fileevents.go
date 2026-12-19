@@ -73,6 +73,7 @@ const (
 	ProcessedTagged             // Asset tagged
 	ProcessedLivePhoto          // Live photo processed
 	ProcessedLockSkipped        // Server asset not moved to the locked folder
+	ProcessedLocked             // Asset moved to the locked folder
 
 	MaxCode
 )
@@ -120,6 +121,7 @@ var _code = map[Code]string{
 	ProcessedTagged:             "tagged",
 	ProcessedLivePhoto:          "live photo",
 	ProcessedLockSkipped:        "lock skipped",
+	ProcessedLocked:             "moved to locked folder",
 }
 
 var _logLevels = map[Code]slog.Level{
@@ -165,6 +167,7 @@ var _logLevels = map[Code]slog.Level{
 	ProcessedTagged:             slog.LevelInfo,
 	ProcessedLivePhoto:          slog.LevelInfo,
 	ProcessedLockSkipped:        slog.LevelWarn,
+	ProcessedLocked:             slog.LevelInfo,
 }
 
 func (e Code) String() string {
@@ -386,6 +389,7 @@ func (r *Recorder) GenerateEventReport() string {
 		ProcessedTagged,
 		ProcessedLivePhoto,
 		ProcessedLockSkipped,
+		ProcessedLocked,
 	} {
 		if eventCounts[c] > 0 {
 			hasProcessingEvents = true
@@ -402,6 +406,7 @@ func (r *Recorder) GenerateEventReport() string {
 			ProcessedTagged,
 			ProcessedLivePhoto,
 			ProcessedLockSkipped,
+			ProcessedLocked,
 		} {
 			if count := eventCounts[c]; count > 0 {
 				fmt.Fprintf(&sb, "  %-35s: %7d\n", c.String(), count)
