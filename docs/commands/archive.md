@@ -167,14 +167,14 @@ immich-go archive from-immich \
   --from-date-range=2022-01-01,2022-12-31 \
   --write-to-folder=/archive-2022 \
   --from-server=http://localhost:2283 \
-  --from-api-key=your-key \
+  --from-api-key=your-key
 
 # Archive by album
 immich-go archive from-immich \
   --from-albums="Professional Photos" \
   --write-to-folder=/work-archive \
   --from-server=http://localhost:2283 \
-  --from-api-key=your-key \
+  --from-api-key=your-key
 ```
 
 ## Important Notes
