@@ -59,6 +59,8 @@ type TakeoutCmd struct {
 	albums         map[string]assets.Album                    // track album names by folder
 	fileTracker    *gen.SyncMap[fileKeyTracker, trackingInfo] // map[fileKeyTracker]trackingInfo // key is base name + file size,  value is list of file paths
 	groupers       []groups.Grouper
+	ownZones       map[*assets.Asset]ownZone // each photo's time zone, from its own file and JSON
+	zoneIndex      zoneIndex                 // the same zones sorted by time, to find nearby photos
 	// filters        []filters.Filter
 }
 

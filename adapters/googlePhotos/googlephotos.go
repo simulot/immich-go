@@ -88,6 +88,11 @@ func (toc *TakeoutCmd) Browse(ctx context.Context) chan *assets.Group {
 			cancel(err)
 			return
 		}
+		err = toc.prepareCaptureZones(ctx)
+		if err != nil {
+			cancel(err)
+			return
+		}
 		err = toc.passTwo(ctx, gOut)
 		cancel(err)
 	}()
@@ -380,6 +385,10 @@ func (toc *TakeoutCmd) handleDir(ctx context.Context, dir string, gOut chan *ass
 			continue
 		}
 
+		// set the photo's zone before filtering, so --date-range compares its local date
+		if _, ok := toc.ownZones[a]; ok {
+			toc.setCaptureZone(a)
+		}
 		// Filter on metadata
 		if code := toc.filterOnMetadata(ctx, a); code != fileevent.Code(0) {
 			continue
@@ -546,7 +555,7 @@ func (toc *TakeoutCmd) filterOnMetadata(ctx context.Context, a *assets.Asset) fi
 		return fileevent.DiscardedFiltered
 	}
 
-	if toc.InclusionFlags.DateRange.IsSet() && !toc.InclusionFlags.DateRange.InRange(a.CaptureDate) {
+	if dr := toc.InclusionFlags.DateRange; dr.IsSet() && !dr.InRange(wallClockIn(a.CaptureDate, dr.After.Location())) {
 		toc.processor.RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.DiscardedFiltered, "discarding files out of date range")
 		a.Close()
 		return fileevent.DiscardedFiltered
