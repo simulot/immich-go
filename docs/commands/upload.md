@@ -139,6 +139,21 @@ immich-go upload from-google-photos [options] <takeout-path>
 | `-t, --include-trashed`   | `false` | Import trashed photos              |
 | `-p, --include-partner`   | `true`  | Import partner's photos            |
 
+### Capture Time Zones
+
+The Takeout's JSON gives the capture instant but not its time zone. immich-go picks the offset from, in order:
+
+1. the file's offset tag (`OffsetTimeOriginal`, else `OffsetTimeDigitized` or `OffsetTime`): the date isn't updated, Immich reads both from the file, even when Google's time differs. The exception is a file whose own GPS fix, taken within 6 hours of the photo, lies in a zone with a different offset (a phone near a border can take its zone from a tower on the other side): the file's time is kept, in the GPS zone;
+2. the GPS position (the file's, else Google's), unless the file's GPS fix is more than 6 hours from the capture time, as happens when a phone keeps a fix from before a flight. Google's copy of such a fix isn't sent to Immich, which would take the zone from it; Immich still shows the file's position;
+3. a local time in the file name (`IMG_`, `VID_`, `PANO_`, `MVIMG_` and `ingress_` with `YYYYMMDD_HHMMSS`, `Screenshot_…`, `…_BURSTYYYYMMDDHHMMSS…`, Google's `Burst_Cover_…`, Samsung's `YYYYMMDD_HHMMSS…`; not Pixel's `PXL_` names, which are in UTC). After a flight, phones named photos in the new zone while their camera clock was still on the old one;
+4. the camera clock (`DateTimeOriginal`) compared with Google's instant. If the nearest photo with a zone from rules 1–3 was taken within an hour and has a different offset, its zone is used instead (the camera may still be set to the previous zone);
+5. the zone of the nearest photo taken within 6 hours that got one from rules 1–4 (for videos, collages, animations);
+6. `--time-zone`, else the system time zone.
+
+Rules 3 and 4 are skipped when the difference from Google's time isn't a possible time zone offset.
+
+Before uploading, immich-go reads the start of each photo to find these (with `--date-range`, only photos taken within about 2 days of the range). `--date-range` applies to each photo's own local date.
+
 ### Album Options
 
 | Option                      | Default | Description                          |

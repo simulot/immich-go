@@ -19,37 +19,115 @@ import (
 
 // MetadataFromDirectRead read the file using GO package
 func MetadataFromDirectRead(f io.Reader, name string, localTZ *time.Location) (*assets.Metadata, error) {
-	var md *assets.Metadata
-	var err error
 	ext := strings.ToLower(path.Ext(name))
+	if ext == ".mp4" || ext == ".mov" {
+		md, err := readMP4Metadata(f)
+		if err != nil {
+			return nil, fmt.Errorf("can't read metadata: %w", err)
+		}
+		return md, nil
+	}
+	x, err := decodeExif(f, ext)
+	if err != nil {
+		return nil, err
+	}
+	md, err := getExifMetadata(x, localTZ)
+	if err != nil {
+		return nil, fmt.Errorf("can't read metadata: %w", err)
+	}
+	return md, nil
+}
 
-	switch strings.ToLower(ext) {
+// CaptureInfo holds the Exif fields used to choose a photo's time zone.
+type CaptureInfo struct {
+	DateTimeOriginal time.Time      // camera clock, in UTC when Offset is nil
+	Offset           *time.Location // from OffsetTimeOriginal, OffsetTimeDigitized or OffsetTime
+	Latitude         float64
+	Longitude        float64
+	GPSTime          time.Time // UTC time of the GPS fix, often older than the photo
+}
+
+// ReadCaptureInfo also reads what MetadataFromDirectRead drops: the offset tag and the time of the GPS fix.
+func ReadCaptureInfo(f io.Reader, name string) (CaptureInfo, error) {
+	var ci CaptureInfo
+	x, err := decodeExif(f, strings.ToLower(path.Ext(name)))
+	if err != nil {
+		return ci, err
+	}
+	loadOffsetTags(x)
+	for _, tag := range []exif.FieldName{OffsetTimeOriginal, OffsetTimeDigitized, OffsetTime} {
+		if s, err := getTagSting(x, tag); err == nil {
+			if ci.Offset = parseExifOffset(s); ci.Offset != nil {
+				break
+			}
+		}
+	}
+	zone := ci.Offset
+	if zone == nil {
+		zone = time.UTC
+	}
+	if t, err := readDateTime(x, exif.DateTimeOriginal, exif.SubSecTimeOriginal, zone); err == nil {
+		ci.DateTimeOriginal = t
+	}
+	if lat, lon, err := x.LatLong(); err == nil {
+		ci.Latitude, ci.Longitude = lat, lon
+	}
+	ci.GPSTime = readGPSTime(x)
+	return ci, nil
+}
+
+// readGPSTime combines GPSDateStamp and GPSTimeStamp; zero if either is missing or invalid.
+func readGPSTime(x *exif.Exif) time.Time {
+	date, err := getTagSting(x, exif.GPSDateStamp)
+	if err != nil {
+		return time.Time{}
+	}
+	day, err := time.Parse("2006:01:02", strings.TrimSpace(date))
+	if err != nil {
+		return time.Time{}
+	}
+	tag, err := x.Get(exif.GPSTimeStamp)
+	if err != nil || tag.Count != 3 {
+		return time.Time{}
+	}
+	var secs float64
+	for i, unit := range []float64{3600, 60, 1} {
+		num, den, err := tag.Rat2(i)
+		if err != nil || den == 0 {
+			return time.Time{}
+		}
+		secs += float64(num) / float64(den) * unit
+	}
+	return day.Add(time.Duration(secs * float64(time.Second)))
+}
+
+func decodeExif(f io.Reader, ext string) (*exif.Exif, error) {
+	var x *exif.Exif
+	var err error
+	switch ext {
 	case ".heic", ".heif":
-		md, err = readHEIFMetadata(f, localTZ)
+		x, err = readHEIFExif(f)
 	case ".jpg", ".jpeg", ".dng", ".cr2", ".arw", ".raf", ".nef":
-		md, err = readExifMetadata(f, localTZ)
-	case ".mp4", ".mov":
-		md, err = readMP4Metadata(f)
+		x, err = readExif(f)
 	case ".cr3":
-		md, err = readCR3Metadata(f, localTZ)
+		x, err = readCR3Exif(f)
 	default:
 		return nil, fmt.Errorf("can't read metadata for this format '%s'", ext)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("can't read metadata: %w", err)
 	}
-
-	return md, nil
+	return x, nil
 }
 
-// readExifMetadata locate the Exif part and return the date of capture
-func readExifMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, error) {
+// readExif tries the start of the file, then the first Exif header found
+func readExif(r io.Reader) (*exif.Exif, error) {
 	// try to read the Exif data directly
 	readBuffer := bytes.NewBuffer(make([]byte, searchBufferSize))
 	r2 := io.TeeReader(r, readBuffer)
 	x, err := exif.Decode(r2)
 	if err == nil || !exif.IsCriticalError(err) {
-		return getExifMetadata(x, localTZ)
+		return x, nil
 	}
 	b := make([]byte, searchBufferSize)
 
@@ -58,7 +136,7 @@ func readExifMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, er
 	if err == nil {
 		x, err = exif.Decode(r)
 		if err == nil || !exif.IsCriticalError(err) {
-			return getExifMetadata(x, localTZ)
+			return x, nil
 		}
 	}
 	return nil, err
@@ -66,8 +144,7 @@ func readExifMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, er
 
 const searchBufferSize = 32 * 1024
 
-// readHEIFMetadata locate the Exif part and return the date of capture
-func readHEIFMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, error) {
+func readHEIFExif(r io.Reader) (*exif.Exif, error) {
 	b := make([]byte, searchBufferSize)
 	r, err := searchPattern(r, []byte{0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d}, b)
 	if err != nil {
@@ -81,7 +158,7 @@ func readHEIFMetadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, er
 	}
 	x, err := exif.Decode(r)
 	if err == nil || !exif.IsCriticalError(err) {
-		return getExifMetadata(x, localTZ)
+		return x, nil
 	}
 	return nil, err
 }
@@ -108,8 +185,8 @@ func readMP4Metadata(r io.Reader) (*assets.Metadata, error) {
 	return &assets.Metadata{DateTaken: t}, nil
 }
 
-// readCR3Metadata locate the CMT1 atom and decode the date of capture
-func readCR3Metadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, error) {
+// readCR3Exif decodes the Exif in the CMT1 atom
+func readCR3Exif(r io.Reader) (*exif.Exif, error) {
 	b := make([]byte, searchBufferSize)
 
 	r, err := searchPattern(r, []byte("CMT1"), b)
@@ -124,7 +201,7 @@ func readCR3Metadata(r io.Reader, localTZ *time.Location) (*assets.Metadata, err
 	}
 	x, err := exif.Decode(r)
 	if err == nil || !exif.IsCriticalError(err) {
-		return getExifMetadata(x, localTZ)
+		return x, nil
 	}
 	return nil, err
 }

@@ -611,13 +611,16 @@ func (uc *UpCmd) uploadAsset(ctx context.Context, a *assets.Asset) error {
 		// metadata from application (immich or google photos) are forced.
 		// if a.Description != "" || (a.Latitude != 0 && a.Longitude != 0) || a.Rating != 0 || !a.CaptureDate.IsZero() {
 		a.UseMetadata(a.FromApplication)
-		_, err := uc.client.Immich.UpdateAsset(ctx, a.ID, immich.UpdAssetField{
-			Description:      a.Description,
-			Latitude:         a.Latitude,
-			Longitude:        a.Longitude,
-			Rating:           a.Rating,
-			DateTimeOriginal: a.CaptureDate,
-		})
+		upd := immich.UpdAssetField{
+			Description: a.Description,
+			Latitude:    a.Latitude,
+			Longitude:   a.Longitude,
+			Rating:      a.Rating,
+		}
+		if !a.FromApplication.KeepFileDate {
+			upd.DateTimeOriginal = a.CaptureDate
+		}
+		_, err := uc.client.Immich.UpdateAsset(ctx, a.ID, upd)
 		if err != nil {
 			// Record metadata update error
 			uc.app.FileProcessor().RecordAssetError(ctx, a.File, int64(a.FileSize), fileevent.ErrorServerError, err)
