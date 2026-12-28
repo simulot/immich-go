@@ -72,7 +72,7 @@ type immichIndex struct {
 	// server asset IDs that are versions (stacked or server-edited): never replace/skip
 	serverVersions *syncset.Set[string]
 
-	assetNumber int64
+	assetNumber atomic.Int64
 }
 
 func newAssetIndex() *immichIndex {
@@ -125,7 +125,7 @@ func (ii *immichIndex) getByID(id string) *assets.Asset {
 }
 
 func (ii *immichIndex) len() int {
-	return int(atomic.LoadInt64(&ii.assetNumber))
+	return int(ii.assetNumber.Load())
 }
 
 func (ii *immichIndex) add(a *assets.Asset, local bool) *assets.Asset {
@@ -144,7 +144,7 @@ func (ii *immichIndex) add(a *assets.Asset, local bool) *assets.Asset {
 		panic("asset checksum already exists in uploads")
 	}
 
-	atomic.AddInt64(&ii.assetNumber, 1)
+	ii.assetNumber.Add(1)
 	ii.immichAssets.Store(a.ID, a)
 	ii.byChecksum.Store(a.Checksum, a)
 	filename := a.OriginalFileName
