@@ -896,26 +896,65 @@ func TestSameNameFilesFromTwoSeriesComeOutInAStableOrder(t *testing.T) {
 
 // Two different files with the same name and the same size in two series are both
 // kept: equal size is not proof of equal content (uncompressed RAW files, for one).
+// Each keeps the date of its own series' sidecar, whatever the order of the parts:
+// the count alone would not show two swapped sidecars.
 func TestSameNameAndSizeButDifferentContentInTwoSeriesAreBothKept(t *testing.T) {
 	takenS1 := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	takenS2 := time.Date(2024, 7, 9, 15, 0, 0, 0, time.UTC)
-	s1 := namedMapFS{name: "takeout-20251016T092000Z-1-001", MapFS: fstest.MapFS{
-		collisionDir + "/DSC_0100(1).ARW":                            {Data: []byte(strings.Repeat("x", 400))},
-		collisionDir + "/DSC_0100.ARW.supplemental-metadata(1).json": {Data: sidecarJSON("DSC_0100.ARW", takenS1)},
-	}}
-	s2 := namedMapFS{name: "takeout-20251016T092000Z-2-001", MapFS: fstest.MapFS{
-		collisionDir + "/DSC_0100(1).ARW":                            {Data: []byte(strings.Repeat("y", 400))},
-		collisionDir + "/DSC_0100.ARW.supplemental-metadata(1).json": {Data: sidecarJSON("DSC_0100.ARW", takenS2)},
-	}}
-	toc, rec := newCollisionTakeoutCmd(t, s1, s2)
+	for _, tc := range []struct {
+		name     string
+		takenS2  time.Time
+		reversed bool
+	}{
+		{name: "weeks apart", takenS2: time.Date(2024, 7, 9, 15, 0, 0, 0, time.UTC)},
+		{name: "weeks apart, parts reversed", takenS2: time.Date(2024, 7, 9, 15, 0, 0, 0, time.UTC), reversed: true},
+		{name: "4 seconds apart", takenS2: takenS1.Add(4 * time.Second)},
+		{name: "4 seconds apart, parts reversed", takenS2: takenS1.Add(4 * time.Second), reversed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts := []fs.FS{
+				namedMapFS{name: "takeout-20251016T092000Z-1-001", MapFS: fstest.MapFS{
+					collisionDir + "/DSC_0100(1).ARW":                            {Data: []byte(strings.Repeat("x", 400))},
+					collisionDir + "/DSC_0100.ARW.supplemental-metadata(1).json": {Data: sidecarJSON("DSC_0100.ARW", takenS1)},
+				}},
+				namedMapFS{name: "takeout-20251016T092000Z-2-001", MapFS: fstest.MapFS{
+					collisionDir + "/DSC_0100(1).ARW":                            {Data: []byte(strings.Repeat("y", 400))},
+					collisionDir + "/DSC_0100.ARW.supplemental-metadata(1).json": {Data: sidecarJSON("DSC_0100.ARW", tc.takenS2)},
+				}},
+			}
+			if tc.reversed {
+				slices.Reverse(parts)
+			}
+			toc, rec := newCollisionTakeoutCmd(t, parts...)
 
-	all := browseAll(t, toc)
+			all := browseAll(t, toc)
 
-	if got := len(bySize(all, 400)); got != 2 {
-		t.Errorf("got %d assets, want 2: the files differ although their sizes are equal", got)
-	}
-	if n := rec.GetCounts()[fileevent.DiscardedLocalDuplicate]; n != 0 {
-		t.Errorf("%d local duplicate(s), want 0", n)
+			if got := len(bySize(all, 400)); got != 2 {
+				t.Errorf("got %d assets, want 2: the files differ although their sizes are equal", got)
+			}
+			if n := rec.GetCounts()[fileevent.DiscardedLocalDuplicate]; n != 0 {
+				t.Errorf("%d local duplicate(s), want 0", n)
+			}
+			want := map[string]time.Time{"x": takenS1, "y": tc.takenS2}
+			for _, a := range all {
+				f, err := a.OpenFile()
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := io.ReadAll(f)
+				_ = f.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				content := string(b[:1])
+				if a.FromApplication == nil {
+					t.Errorf("file %q: no sidecar metadata attached", content)
+					continue
+				}
+				if got := a.FromApplication.DateTaken; !got.Equal(want[content]) {
+					t.Errorf("file %q: date %v, want %v from its own sidecar", content, got, want[content])
+				}
+			}
+		})
 	}
 }
 
