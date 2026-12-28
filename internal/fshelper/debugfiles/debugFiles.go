@@ -32,8 +32,8 @@ func (f _fileOpenTacker) LogValue() slog.Value {
 
 type _fileTracker struct {
 	openFiles       *syncmap.SyncMap[io.Closer, _fileOpenTacker]
-	countOpenFiles  int64
-	countCloseFiles int64
+	countOpenFiles  atomic.Int64
+	countCloseFiles atomic.Int64
 	log             *slog.Logger
 }
 
@@ -49,7 +49,7 @@ func EnableTrackFiles(log *slog.Logger) {
 
 func TrackOpenFile(c io.Closer, name string) {
 	if fileTracker != nil {
-		atomic.AddInt64(&fileTracker.countOpenFiles, 1)
+		fileTracker.countOpenFiles.Add(1)
 		t := _fileOpenTacker{
 			name: name,
 		}
@@ -66,7 +66,7 @@ func TrackOpenFile(c io.Closer, name string) {
 
 func TrackCloseFile(c io.Closer) {
 	if fileTracker != nil {
-		atomic.AddInt64(&fileTracker.countCloseFiles, 1)
+		fileTracker.countCloseFiles.Add(1)
 		t, ok := fileTracker.openFiles.LoadAndDelete(c)
 		if !ok {
 			fileTracker.log.Error("file was not tracked", "file", c)
@@ -77,7 +77,7 @@ func TrackCloseFile(c io.Closer) {
 
 func ReportTrackedFiles() {
 	if fileTracker != nil {
-		fileTracker.log.Debug("report tracked files", "openFiles", fileTracker.countOpenFiles, "closeFiles", fileTracker.countCloseFiles)
+		fileTracker.log.Debug("report tracked files", "openFiles", fileTracker.countOpenFiles.Load(), "closeFiles", fileTracker.countCloseFiles.Load())
 		fileTracker.openFiles.Range(func(key io.Closer, value _fileOpenTacker) bool {
 			fileTracker.log.Error("file was not closed", "file", value)
 			return true
