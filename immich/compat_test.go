@@ -261,7 +261,7 @@ func TestPrepareCallValuesByServerVersion(t *testing.T) {
 	}
 }
 
-func TestV4ValidationErrorFormatting(t *testing.T) {
+func TestValidationErrorFormattingDoesNotDependOnVersion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Correlation-ID", "corr-1")
@@ -270,19 +270,23 @@ func TestV4ValidationErrorFormatting(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ic := newTestClient(t, server, "4.0.1")
-	err := ic.newServerCall(context.Background(), "UpdateAsset").
-		do(putRequest("/assets/id", setJSONBody(map[string]string{"description": "too long"})), responseJSON(&Asset{}))
-	if err == nil {
-		t.Fatal("expected validation error")
-	}
-	text := err.Error()
-	for _, expected := range []string{"Validation failed", "description: Too big", "correlationId: corr-1"} {
-		if !strings.Contains(text, expected) {
-			t.Errorf("error %q does not contain %q", text, expected)
-		}
-	}
-	if strings.Contains(text, `"code"`) {
-		t.Errorf("error should be formatted instead of dumping JSON: %q", text)
+	for _, version := range []string{"", "4.0.1", "5.0.0"} {
+		t.Run("version-"+version, func(t *testing.T) {
+			ic := newTestClient(t, server, version)
+			err := ic.newServerCall(context.Background(), "UpdateAsset").
+				do(patchRequest("/assets/id", setJSONBody(map[string]string{"description": "too long"})), responseJSON(&Asset{}))
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+			text := err.Error()
+			for _, expected := range []string{"Validation failed", "description: Too big", "correlationId: corr-1"} {
+				if !strings.Contains(text, expected) {
+					t.Errorf("error %q does not contain %q", text, expected)
+				}
+			}
+			if strings.Contains(text, `"code"`) {
+				t.Errorf("error should be formatted instead of dumping JSON: %q", text)
+			}
+		})
 	}
 }

@@ -93,7 +93,8 @@ func (sc *serverCall) Err(req *http.Request, resp *http.Response, msg serverErro
 	return ce
 }
 
-// Builds the correct error message based on server version
+// Build the error message from the response shape, independently of the
+// server version.
 func (sc *serverCall) decodeServerError(resp *http.Response) serverError {
 	var body []byte
 	if resp.Body != nil {
@@ -103,21 +104,32 @@ func (sc *serverCall) decodeServerError(resp *http.Response) serverError {
 		}
 	}
 
-	if v := sc.ic.serverVersion; v != nil && v.Major() < 3 {
+	correlationID := resp.Header.Get("X-Correlation-ID")
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return serverErrorV3{CorrelationID: correlationID}
+	}
+
+	// The legacy v2 envelope has "error" and "statusCode".
+	_, hasError := fields["error"]
+	_, hasStatusCode := fields["statusCode"]
+	if hasError || hasStatusCode {
 		var e serverErrorV2
 		_ = json.Unmarshal(body, &e)
 		return e
 	}
 
-	if v := sc.ic.serverVersion; v != nil && v.Major() >= 4 {
-		e := serverErrorV4{CorrelationID: resp.Header.Get("X-Correlation-ID")}
-		_ = json.Unmarshal(body, &e)
-		return e
+	// v4 validation errors have an array of documented issues with string paths.
+	if raw, ok := fields["errors"]; ok {
+		var issues []validationIssue
+		if err := json.Unmarshal(raw, &issues); err == nil && validValidationIssues(issues) {
+			e := serverErrorV4{CorrelationID: correlationID}
+			_ = json.Unmarshal(body, &e)
+			return e
+		}
 	}
 
-	e := serverErrorV3{CorrelationID: resp.Header.Get("X-Correlation-ID")}
-	_ = json.Unmarshal(body, &e)
-	return e
+	return serverErrorV3{CorrelationID: correlationID}
 }
 
 func (sc *serverCall) joinError(err error) error {

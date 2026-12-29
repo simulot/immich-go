@@ -65,6 +65,18 @@ type serverErrorV4 struct {
 	CorrelationID string          `json:"-"` // from the X-Correlation-ID header
 }
 
+func validValidationIssues(issues []validationIssue) bool {
+	if len(issues) == 0 {
+		return false
+	}
+	for _, issue := range issues {
+		if issue.Code == "" || issue.Message == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func (e serverErrorV4) lines() []string {
 	var out []string
 	if e.Message != "" {
