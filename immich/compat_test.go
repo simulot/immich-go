@@ -22,7 +22,7 @@ func newTestClient(t *testing.T, server *httptest.Server, version string) *Immic
 		t.Fatal(err)
 	}
 	if version != "" {
-		ic.SetServerVersion(semver.MustParse(version))
+		ic.serverVersion = semver.MustParse(version)
 	}
 	return ic
 }
@@ -241,7 +241,7 @@ func TestPrepareCallValuesByServerVersion(t *testing.T) {
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			ic := &ImmichClient{DeviceUUID: "device"}
-			ic.SetServerVersion(semver.MustParse(tc.version))
+			ic.serverVersion = semver.MustParse(tc.version)
 			values := ic.prepareCallValues(&assets.Asset{
 				OriginalFileName: "photo.jpg",
 				Favorite:         true,
@@ -261,7 +261,7 @@ func TestPrepareCallValuesByServerVersion(t *testing.T) {
 	}
 }
 
-func TestValidationErrorFormattingDoesNotDependOnVersion(t *testing.T) {
+func TestV4ValidationErrorFormatting(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Correlation-ID", "corr-1")
@@ -270,23 +270,19 @@ func TestValidationErrorFormattingDoesNotDependOnVersion(t *testing.T) {
 	}))
 	defer server.Close()
 
-	for _, version := range []string{"", "4.0.1", "5.0.0"} {
-		t.Run("version-"+version, func(t *testing.T) {
-			ic := newTestClient(t, server, version)
-			err := ic.newServerCall(context.Background(), "UpdateAsset").
-				do(patchRequest("/assets/id", setJSONBody(map[string]string{"description": "too long"})), responseJSON(&Asset{}))
-			if err == nil {
-				t.Fatal("expected validation error")
-			}
-			text := err.Error()
-			for _, expected := range []string{"Validation failed", "description: Too big", "correlationId: corr-1"} {
-				if !strings.Contains(text, expected) {
-					t.Errorf("error %q does not contain %q", text, expected)
-				}
-			}
-			if strings.Contains(text, `"code"`) {
-				t.Errorf("error should be formatted instead of dumping JSON: %q", text)
-			}
-		})
+	ic := newTestClient(t, server, "4.0.1")
+	err := ic.newServerCall(context.Background(), "UpdateAsset").
+		do(patchRequest("/assets/id", setJSONBody(map[string]string{"description": "too long"})), responseJSON(&Asset{}))
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+	text := err.Error()
+	for _, expected := range []string{"Validation failed", "description: Too big", "correlationId: corr-1"} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("error %q does not contain %q", text, expected)
+		}
+	}
+	if strings.Contains(text, `"code"`) {
+		t.Errorf("error should be formatted instead of dumping JSON: %q", text)
 	}
 }

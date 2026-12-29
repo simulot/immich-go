@@ -303,22 +303,26 @@ func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMet
 	base.Cursor = ""
 	base.Size = 1000
 
-	if ic.usesCursorSearch() {
-		return ic.callSearchMetadataWithCursor(ctx, &base, filter)
-	}
-	return ic.callSearchMetadataWithPages(ctx, &base, filter)
-}
-
-func (ic *ImmichClient) callSearchMetadataWithCursor(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
+	useCursor := ic.usesCursorSearch()
+	page := 1
+	cursor := ""
 	seenCursors := map[string]struct{}{}
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
+		request := base
+		if useCursor {
+			request.Cursor = cursor
+		} else {
+			request.Page = page
+		}
+
 		resp := searchMetadataResponse{}
 		err := ic.newServerCall(ctx, EndPointGetAllAssets).do(
-			postRequest("/search/metadata", "application/json", setJSONBody(query), setAcceptJSON()),
+			postRequest("/search/metadata", "application/json", setJSONBody(&request), setAcceptJSON()),
 			responseJSON(&resp),
 		)
 		if err != nil {
@@ -331,48 +335,27 @@ func (ic *ImmichClient) callSearchMetadataWithCursor(ctx context.Context, query 
 			}
 		}
 
-		if resp.Assets.NextCursor == nil || *resp.Assets.NextCursor == "" {
-			return nil
-		}
-		next := *resp.Assets.NextCursor
-		if _, seen := seenCursors[next]; seen {
-			return fmt.Errorf("search pagination returned a repeated cursor")
-		}
-		seenCursors[next] = struct{}{}
-		query.Cursor = next
-	}
-}
-
-func (ic *ImmichClient) callSearchMetadataWithPages(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
-	query.Page = 1
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		resp := searchMetadataResponse{}
-		err := ic.newServerCall(ctx, EndPointGetAllAssets).do(
-			postRequest("/search/metadata", "application/json", setJSONBody(query), setAcceptJSON()),
-			responseJSON(&resp),
-		)
-		if err != nil {
-			return err
-		}
-
-		for _, a := range resp.Assets.Items {
-			if err := filter(a); err != nil {
-				return err
+		if useCursor {
+			if resp.Assets.NextCursor == nil || *resp.Assets.NextCursor == "" {
+				return nil
 			}
+			next := *resp.Assets.NextCursor
+			if _, seen := seenCursors[next]; seen {
+				return fmt.Errorf("search pagination returned a repeated cursor")
+			}
+			seenCursors[next] = struct{}{}
+			cursor = next
+			continue
 		}
 
 		if resp.Assets.NextPage == nil || *resp.Assets.NextPage == "" {
 			return nil
 		}
 		nextPage, err := strconv.Atoi(*resp.Assets.NextPage)
-		if err != nil || nextPage <= query.Page {
+		if err != nil || nextPage <= page {
 			return fmt.Errorf("invalid next page %q returned by search", *resp.Assets.NextPage)
 		}
-		query.Page = nextPage
+		page = nextPage
 	}
 }
 

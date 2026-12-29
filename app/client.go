@@ -170,18 +170,17 @@ func (client *Client) Open(ctx context.Context, app *Application) error {
 	}
 	client.ClientLog.Info("Server status: OK")
 
-	about, err := client.Immich.GetAboutInfo(ctx)
-	if err != nil {
-		return err
-	}
-	client.AdminImmich.SetServerVersion(client.Immich.Version())
-	client.ClientLog.Info("Server information:", "version", about.Version)
-
 	user, err := client.Immich.ValidateConnection(ctx)
 	if err != nil {
 		return err
 	}
 	client.User = user
+
+	about, err := client.Immich.GetAboutInfo(ctx)
+	if err != nil {
+		return err
+	}
+	client.ClientLog.Info("Server information:", "version", about.Version)
 
 	client.ClientLog.Info(fmt.Sprintf("Connected, user: %s, ID: %s", user.Email, user.ID))
 
