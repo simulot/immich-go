@@ -145,28 +145,19 @@ func (cm *ConfigurationManager) processFlagSet(cmd *cobra.Command, fs *pflag.Fla
 // For inherited flags (persistent flags from parent commands), it uses the parent's path.
 // For local flags, it uses the current command's path.
 func getViperKey(cmd *cobra.Command, f *pflag.Flag) string {
-	isInherited := cmd.Parent() != nil && cmd.Parent().PersistentFlags().Lookup(f.Name) != nil
-	if isInherited {
-		// Use parent path
-		path := []string{}
-		for c := cmd.Parent(); c.Parent() != nil; c = c.Parent() {
-			path = append([]string{c.Name()}, path...)
+	owner := cmd
+	// An inherited flag may come from any ancestor, not only from the parent
+	for p := cmd.Parent(); p != nil; p = p.Parent() {
+		if p.PersistentFlags().Lookup(f.Name) != nil {
+			owner = p
+			break
 		}
-		if len(path) > 0 {
-			return strings.Join(path, ".") + "." + f.Name
-		}
-		return f.Name
-	} else {
-		// Use current path
-		path := []string{}
-		for c := cmd; c.Parent() != nil; c = c.Parent() {
-			path = append([]string{c.Name()}, path...)
-		}
-		if len(path) > 0 {
-			return strings.Join(path, ".") + "." + f.Name
-		}
-		return f.Name
 	}
+	path := []string{}
+	for c := owner; c.Parent() != nil; c = c.Parent() {
+		path = append([]string{c.Name()}, path...)
+	}
+	return strings.Join(append(path, f.Name), ".")
 }
 
 // GetFlagOrigin returns the origin source of a flag's value.

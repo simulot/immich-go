@@ -330,3 +330,17 @@ func TestConfigurationManager_ProcessCommand_Idempotent(t *testing.T) {
 	assert.NoError(t, err2)
 	assert.True(t, cm.processed)
 }
+
+// A global flag keeps its top-level key two levels down.
+func TestGetViperKeyGrandparentFlag(t *testing.T) {
+	root := &cobra.Command{Use: "immich-go"}
+	root.PersistentFlags().String("on-errors", "stop", "")
+	upload := &cobra.Command{Use: "upload"}
+	fromFolder := &cobra.Command{Use: "from-folder"}
+	root.AddCommand(upload)
+	upload.AddCommand(fromFolder)
+
+	if got := getViperKey(fromFolder, root.PersistentFlags().Lookup("on-errors")); got != "on-errors" {
+		t.Errorf("key = %q, want %q", got, "on-errors")
+	}
+}
