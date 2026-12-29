@@ -197,6 +197,29 @@ func TestSearchMetadataKeepsLegacyPaginationForOldServers(t *testing.T) {
 	}
 }
 
+func TestLegacyAssetResponseFieldsArePreserved(t *testing.T) {
+	payload := []byte(`{
+		"id": "asset-id",
+		"deviceAssetId": "photo.jpg-123",
+		"deviceId": "legacy-device",
+		"resized": true
+	}`)
+
+	var asset Asset
+	if err := json.Unmarshal(payload, &asset); err != nil {
+		t.Fatal(err)
+	}
+	if asset.DeviceAssetID != "photo.jpg-123" {
+		t.Errorf("deviceAssetId = %q, want photo.jpg-123", asset.DeviceAssetID)
+	}
+	if asset.DeviceID != "legacy-device" {
+		t.Errorf("deviceId = %q, want legacy-device", asset.DeviceID)
+	}
+	if !asset.Resized {
+		t.Error("resized = false, want true")
+	}
+}
+
 func TestPrepareCallValuesByServerVersion(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "photo.jpg")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {

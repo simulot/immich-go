@@ -15,6 +15,9 @@ import (
 // immich Asset simplified
 type Asset struct {
 	Checksum string `json:"checksum"`
+	// createdAt
+	DeviceAssetID string `json:"deviceAssetId"`
+	DeviceID      string `json:"deviceId"`
 	// duplicateId
 
 	// Not used and has changes in immich v3
@@ -44,6 +47,8 @@ type Asset struct {
 	OriginalPath string `json:"originalPath"`
 	// owner
 	OwnerID string `json:"ownerId"`
+	// people
+	Resized bool `json:"resized"`
 	// stack
 	Stack     *AssetStack     `json:"stack,omitempty"`
 	Tags      []TagSimplified `json:"tags"`
