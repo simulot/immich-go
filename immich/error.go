@@ -53,6 +53,44 @@ func (e serverErrorV3) lines() []string {
 	return out
 }
 
+type validationIssue struct {
+	Code    string   `json:"code"`
+	Path    []string `json:"path"`
+	Message string   `json:"message"`
+}
+
+type serverErrorV4 struct {
+	Message       string          `json:"message"`
+	Errors        json.RawMessage `json:"errors"`
+	CorrelationID string          `json:"-"` // from the X-Correlation-ID header
+}
+
+func (e serverErrorV4) lines() []string {
+	var out []string
+	if e.Message != "" {
+		out = append(out, e.Message)
+	}
+	if len(e.Errors) > 0 {
+		var issues []validationIssue
+		if err := json.Unmarshal(e.Errors, &issues); err == nil && len(issues) > 0 {
+			for _, issue := range issues {
+				path := strings.Join(issue.Path, ".")
+				if path == "" {
+					out = append(out, issue.Message)
+				} else {
+					out = append(out, path+": "+issue.Message)
+				}
+			}
+		} else {
+			out = append(out, string(e.Errors))
+		}
+	}
+	if e.CorrelationID != "" {
+		out = append(out, "correlationId: "+e.CorrelationID)
+	}
+	return out
+}
+
 func (ce callError) Is(target error) bool {
 	_, ok := target.(*callError)
 	return ok

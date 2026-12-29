@@ -3,7 +3,9 @@ package immich
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/simulot/immich-go/internal/assets"
@@ -257,17 +259,19 @@ func (ic *ImmichClient) GetFilteredAssetsFn(ctx context.Context, so *searchOptio
 
 type searchMetadataResponse struct {
 	Assets struct {
-		Total    int      `json:"total"`
-		Count    int      `json:"count"`
-		Items    []*Asset `json:"items"`
-		NextPage int      `json:"nextPage,string"`
+		Total      int      `json:"total"`
+		Count      int      `json:"count"`
+		Items      []*Asset `json:"items"`
+		NextPage   *string  `json:"nextPage"`
+		NextCursor *string  `json:"nextCursor"`
 	}
 }
 
 type SearchMetadataQuery struct {
 	// pagination
-	Page int `json:"page"`
-	Size int `json:"size,omitempty"`
+	Page   int    `json:"page,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+	Size   int    `json:"size,omitempty"`
 
 	// filters
 	WithExif         bool              `json:"withExif,omitempty"`
@@ -294,31 +298,81 @@ type SearchMetadataQuery struct {
 }
 
 func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
-	query.Page = 1
-	query.Size = 1000
+	base := *query
+	base.Page = 0
+	base.Cursor = ""
+	base.Size = 1000
+
+	if ic.usesCursorSearch() {
+		return ic.callSearchMetadataWithCursor(ctx, &base, filter)
+	}
+	return ic.callSearchMetadataWithPages(ctx, &base, filter)
+}
+
+func (ic *ImmichClient) callSearchMetadataWithCursor(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
+	seenCursors := map[string]struct{}{}
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-			resp := searchMetadataResponse{}
-			err := ic.newServerCall(ctx, EndPointGetAllAssets).do(postRequest("/search/metadata", "application/json", setJSONBody(&query), setAcceptJSON()), responseJSON(&resp))
-			if err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		resp := searchMetadataResponse{}
+		err := ic.newServerCall(ctx, EndPointGetAllAssets).do(
+			postRequest("/search/metadata", "application/json", setJSONBody(query), setAcceptJSON()),
+			responseJSON(&resp),
+		)
+		if err != nil {
+			return err
+		}
+
+		for _, a := range resp.Assets.Items {
+			if err := filter(a); err != nil {
 				return err
 			}
-
-			for _, a := range resp.Assets.Items {
-				err = filter(a)
-				if err != nil {
-					return err
-				}
-			}
-
-			if resp.Assets.NextPage == 0 {
-				return nil
-			}
-			query.Page = resp.Assets.NextPage
 		}
+
+		if resp.Assets.NextCursor == nil || *resp.Assets.NextCursor == "" {
+			return nil
+		}
+		next := *resp.Assets.NextCursor
+		if _, seen := seenCursors[next]; seen {
+			return fmt.Errorf("search pagination returned a repeated cursor")
+		}
+		seenCursors[next] = struct{}{}
+		query.Cursor = next
+	}
+}
+
+func (ic *ImmichClient) callSearchMetadataWithPages(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
+	query.Page = 1
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		resp := searchMetadataResponse{}
+		err := ic.newServerCall(ctx, EndPointGetAllAssets).do(
+			postRequest("/search/metadata", "application/json", setJSONBody(query), setAcceptJSON()),
+			responseJSON(&resp),
+		)
+		if err != nil {
+			return err
+		}
+
+		for _, a := range resp.Assets.Items {
+			if err := filter(a); err != nil {
+				return err
+			}
+		}
+
+		if resp.Assets.NextPage == nil || *resp.Assets.NextPage == "" {
+			return nil
+		}
+		nextPage, err := strconv.Atoi(*resp.Assets.NextPage)
+		if err != nil || nextPage <= query.Page {
+			return fmt.Errorf("invalid next page %q returned by search", *resp.Assets.NextPage)
+		}
+		query.Page = nextPage
 	}
 }
 

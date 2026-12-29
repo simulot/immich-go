@@ -70,6 +70,7 @@ type ImmichClientInterface interface {
 	SupportedMedia() filetypes.SupportedMedia
 	GetAboutInfo(ctx context.Context) (AboutInfo, error)
 	Version() *semver.Version
+	SetServerVersion(version *semver.Version)
 }
 
 type ImmichAlbumInterface interface {

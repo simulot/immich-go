@@ -37,6 +37,36 @@ func (ic *ImmichClient) Version() *semver.Version {
 	return ic.serverVersion
 }
 
+// SetServerVersion records the connected server's version. It is also used to
+// share the detected version with auxiliary clients that do not query
+// /server/about themselves.
+func (ic *ImmichClient) SetServerVersion(version *semver.Version) {
+	if version == nil {
+		ic.serverVersion = nil
+		return
+	}
+	v := *version
+	ic.serverVersion = &v
+}
+
+// usesCursorSearch reports whether the server supports cursor pagination for
+// metadata searches. Cursors were introduced in Immich v3.2.
+func (ic *ImmichClient) usesCursorSearch() bool {
+	return ic.serverVersion != nil && !ic.serverVersion.LessThan(semver.MustParse("3.2.0"))
+}
+
+// usesPatchAssetUpdates reports whether asset updates must use PATCH.
+// Immich v4 replaced the legacy PUT endpoints.
+func (ic *ImmichClient) usesPatchAssetUpdates() bool {
+	return ic.serverVersion != nil && ic.serverVersion.Major() >= 4
+}
+
+// usesLegacyUploadFields reports whether the upload request should include
+// fields that were removed from Immich v3's upload DTO.
+func (ic *ImmichClient) usesLegacyUploadFields() bool {
+	return ic.serverVersion == nil || ic.serverVersion.Major() < 3
+}
+
 func (ic *ImmichClient) SetEndPoint(endPoint string) {
 	ic.endPoint = endPoint
 }

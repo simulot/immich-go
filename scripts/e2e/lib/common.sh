@@ -16,7 +16,7 @@ E2E_PROJECT="${E2E_PROJECT:-immich-e2e}"
 
 # Immich release used for both the compose file and the images.
 # Override it to test the version a user reported.
-E2E_VERSION="${E2E_VERSION:-v3.2.4}"
+E2E_VERSION="${E2E_VERSION:-v4.0.1}"
 
 # Loopback port served by the e2e instance.
 E2E_PORT="${E2E_PORT:-2283}"
