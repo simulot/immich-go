@@ -10,6 +10,7 @@ import (
 	"github.com/simulot/immich-go/internal/fshelper"
 	"github.com/simulot/immich-go/internal/fshelper/cachereader"
 	"github.com/simulot/immich-go/internal/fshelper/hash"
+	"github.com/simulot/immich-go/internal/fshelper/osfs"
 )
 
 /*
@@ -190,12 +191,38 @@ func (a *Asset) GetChecksum() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
 
-	sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
+	// OS-backed files can be hashed directly without staging a copy.
+	// Virtual files (for example, ZIP entries) are staged once and the
+	// staged reader is reused for the upload instead of reading twice.
+	if _, ok := f.(osfs.OSFS); ok {
+		defer f.Close()
+		sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
+		if err != nil {
+			return "", err
+		}
+		a.Checksum = sha1Hash
+		return a.Checksum, nil
+	}
+	cr, sha1, err := cachereader.NewCacheReader(a.File.FullName(), f)
 	if err != nil {
 		return "", err
 	}
-	a.Checksum = sha1Hash
+	a.cacheReader = cr
+	if sha1 != "" {
+		a.Checksum = sha1
+	}
+	if a.Checksum == "" {
+		cached, err := cr.OpenFile()
+		if err != nil {
+			return "", err
+		}
+		defer cached.Close()
+		sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(cached))
+		if err != nil {
+			return "", err
+		}
+		a.Checksum = sha1Hash
+	}
 	return a.Checksum, nil
 }
