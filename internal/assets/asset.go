@@ -10,7 +10,6 @@ import (
 	"github.com/simulot/immich-go/internal/fshelper"
 	"github.com/simulot/immich-go/internal/fshelper/cachereader"
 	"github.com/simulot/immich-go/internal/fshelper/hash"
-	"github.com/simulot/immich-go/internal/fshelper/osfs"
 )
 
 /*
@@ -39,10 +38,12 @@ const (
 
 type Asset struct {
 	// File system and file name
-	File     fshelper.FSAndName
-	FileDate time.Time // File creation date
-	ID       string    // Immich ID after upload
-	Checksum string    // Hash of the file as delivered by Immich
+	File             fshelper.FSAndName
+	FileDate         time.Time // File creation date
+	ID               string    // Immich ID after upload
+	Checksum         string    // Hash of the file as delivered by Immich
+	checksumCache    *hash.ChecksumCache
+	checksumCacheKey string
 
 	// Common fields
 	OriginalFileName string // File name as delivered to Immich/Google
@@ -187,42 +188,34 @@ func (a *Asset) GetChecksum() (string, error) {
 		return "", errors.New("no file to compute checksum")
 	}
 
+	info, err := a.File.Stat()
+	if err == nil {
+		cache := a.checksumCache
+		if cache == nil {
+			cache = hash.DefaultChecksumCache()
+		}
+		key := hash.ChecksumCacheKey(a.File.FullName(), info.Size(), info.ModTime().UnixNano())
+		if checksum, ok := cache.Get(key); ok {
+			a.Checksum = checksum
+			return checksum, nil
+		}
+		a.checksumCache = cache
+		a.checksumCacheKey = key
+	}
+
 	f, err := a.File.Open()
 	if err != nil {
 		return "", err
 	}
 
-	// OS-backed files can be hashed directly without staging a copy.
-	// Virtual files (for example, ZIP entries) are staged once and the
-	// staged reader is reused for the upload instead of reading twice.
-	if _, ok := f.(osfs.OSFS); ok {
-		defer f.Close()
-		sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
-		if err != nil {
-			return "", err
-		}
-		a.Checksum = sha1Hash
-		return a.Checksum, nil
-	}
-	cr, sha1, err := cachereader.NewCacheReader(a.File.FullName(), f)
+	defer f.Close()
+	sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
 	if err != nil {
 		return "", err
 	}
-	a.cacheReader = cr
-	if sha1 != "" {
-		a.Checksum = sha1
-	}
-	if a.Checksum == "" {
-		cached, err := cr.OpenFile()
-		if err != nil {
-			return "", err
-		}
-		defer cached.Close()
-		sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(cached))
-		if err != nil {
-			return "", err
-		}
-		a.Checksum = sha1Hash
+	a.Checksum = sha1Hash
+	if a.checksumCache != nil {
+		a.checksumCache.Put(a.checksumCacheKey, a.Checksum)
 	}
 	return a.Checksum, nil
 }
