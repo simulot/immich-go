@@ -1,12 +1,18 @@
 package hash
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
 )
+
+type checksumRecord struct {
+	Key      string `json:"key"`
+	Checksum string `json:"checksum"`
+}
 
 type ChecksumCache struct {
 	mu      sync.Mutex
@@ -26,7 +32,7 @@ func DefaultChecksumCache() *ChecksumCache {
 			dir = os.TempDir()
 		}
 		dir = filepath.Join(dir, "immich-go")
-		defaultChecksumCache = NewChecksumCache(filepath.Join(dir, "checksums-v1.json"))
+		defaultChecksumCache = NewChecksumCache(filepath.Join(dir, "checksums-v1.jsonl"))
 	})
 	return defaultChecksumCache
 }
@@ -69,25 +75,12 @@ func (c *ChecksumCache) Put(key, checksum string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, ".checksums-*")
+	f, err := os.OpenFile(c.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return
-	}
-	encoder := json.NewEncoder(tmp)
-	if err := encoder.Encode(c.entries); err != nil {
-		tmp.Close()
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		return
-	}
-	_ = os.Rename(tmpName, c.path)
+	defer f.Close()
+	_ = json.NewEncoder(f).Encode(checksumRecord{Key: key, Checksum: checksum})
 }
 
 func (c *ChecksumCache) load() {
@@ -98,9 +91,17 @@ func (c *ChecksumCache) load() {
 	if c.path == "" {
 		return
 	}
-	data, err := os.ReadFile(c.path)
+	f, err := os.Open(c.path)
 	if err != nil {
 		return
 	}
-	_ = json.Unmarshal(data, &c.entries)
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var record checksumRecord
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.Key == "" || record.Checksum == "" {
+			continue
+		}
+		c.entries[record.Key] = record.Checksum
+	}
 }
