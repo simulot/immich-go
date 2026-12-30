@@ -6,7 +6,7 @@ import (
 )
 
 func TestChecksumCachePersistsAcrossInstances(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "checksums.json")
+	path := filepath.Join(t.TempDir(), "checksums.db")
 	key := ChecksumCacheKey("/photos/photo.jpg", 1234, 5678)
 
 	first := NewChecksumCache(path)
