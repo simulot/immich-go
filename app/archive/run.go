@@ -10,6 +10,7 @@ import (
 	"github.com/simulot/immich-go/internal/fileevent"
 	"github.com/simulot/immich-go/internal/fileprocessor"
 	"github.com/simulot/immich-go/internal/fshelper/osfs"
+	"github.com/simulot/immich-go/internal/transcode"
 	"github.com/spf13/cobra"
 )
 
@@ -35,6 +36,14 @@ func (ac *ArchiveCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 
 	destFS := osfs.DirFS(p)
 	ac.dest, err = folder.NewLocalAssetWriter(destFS, ".")
+	if err == nil {
+		ac.dest.Transcode = transcode.Options{
+			Format:       ac.Format,
+			MaxDimension: ac.MaxDimension,
+			Quality:      ac.Quality,
+			Speed:        ac.Speed,
+		}
+	}
 	if err != nil {
 		return err
 	}
