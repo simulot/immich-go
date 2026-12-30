@@ -15,7 +15,11 @@ import (
 )
 
 type ArchiveCmd struct {
-	ArchivePath string
+	ArchivePath  string
+	Format       string
+	MaxDimension int
+	Quality      int
+	Speed        int
 
 	app  *app.Application
 	dest *folder.LocalAssetWriter
@@ -32,6 +36,10 @@ func NewArchiveCommand(ctx context.Context, app *app.Application) *cobra.Command
 
 	cmd.PersistentFlags().StringVarP(&ac.ArchivePath, "write-to-folder", "w", "", "Path where to write the archive")
 	_ = cmd.MarkPersistentFlagRequired("write-to-folder")
+	cmd.PersistentFlags().StringVar(&ac.Format, "archive-format", "", "Re-encode archived images to this format: avif (default: keep original bytes)")
+	cmd.PersistentFlags().IntVar(&ac.MaxDimension, "archive-max-dimension", 0, "Cap the longest edge of archived images in pixels; downscale-only, 0 = unlimited")
+	cmd.PersistentFlags().IntVar(&ac.Quality, "archive-quality", 75, "Encoding quality for --archive-format (0-100)")
+	cmd.PersistentFlags().IntVar(&ac.Speed, "archive-speed", 6, "Encoder speed for --archive-format (0-10, slower is smaller/better)")
 
 	cmd.AddCommand(folder.NewFromFolderCommand(ctx, cmd, app, ac))
 	cmd.AddCommand(folder.NewFromICloudCommand(ctx, cmd, app, ac))

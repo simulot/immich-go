@@ -13,6 +13,7 @@ import (
 	"github.com/simulot/immich-go/internal/exif/sidecars/jsonsidecar"
 	"github.com/simulot/immich-go/internal/fshelper"
 	"github.com/simulot/immich-go/internal/fshelper/debugfiles"
+	"github.com/simulot/immich-go/internal/transcode"
 )
 
 // type minimalFSWriter interface {
@@ -26,6 +27,9 @@ type closer interface {
 type LocalAssetWriter struct {
 	WriteToFS  fs.FS
 	createdDir map[string]struct{}
+	// Transcode, when enabled, re-encodes archived images (e.g. to AVIF)
+	// and caps their dimensions before they are written.
+	Transcode transcode.Options
 }
 
 func NewLocalAssetWriter(fsys fs.FS, writeToPath string) (*LocalAssetWriter, error) {
@@ -79,6 +83,16 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+			// re-encode + cap dimensions when a transcode format is set;
+			// the returned extension keeps name, dedup and sidecars aligned
+			tr, newExt, terr := transcode.Reader(w.Transcode, r)
+			if terr != nil {
+				return terr
+			}
+			if newExt != "" {
+				base = base[:len(base)-len(path.Ext(base))] + newExt
+			}
+
 			// Add an index to the file name if it already exists, or the XMP or JSON
 			index := 0
 			ext := path.Ext(base)
@@ -106,7 +120,7 @@ func (w *LocalAssetWriter) WriteAsset(ctx context.Context, a *assets.Asset) erro
 			}
 
 			// write the asset
-			err = fshelper.WriteFile(w.WriteToFS, path.Join(dir, base), r)
+			err = fshelper.WriteFile(w.WriteToFS, path.Join(dir, base), tr)
 			if err != nil {
 				return err
 			}
