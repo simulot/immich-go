@@ -38,10 +38,12 @@ const (
 
 type Asset struct {
 	// File system and file name
-	File     fshelper.FSAndName
-	FileDate time.Time // File creation date
-	ID       string    // Immich ID after upload
-	Checksum string    // Hash of the file as delivered by Immich
+	File             fshelper.FSAndName
+	FileDate         time.Time // File creation date
+	ID               string    // Immich ID after upload
+	Checksum         string    // Hash of the file as delivered by Immich
+	checksumCache    *hash.ChecksumCache
+	checksumCacheKey string
 
 	// Common fields
 	OriginalFileName string // File name as delivered to Immich/Google
@@ -186,16 +188,34 @@ func (a *Asset) GetChecksum() (string, error) {
 		return "", errors.New("no file to compute checksum")
 	}
 
+	info, err := a.File.Stat()
+	if err == nil {
+		cache := a.checksumCache
+		if cache == nil {
+			cache = hash.DefaultChecksumCache()
+		}
+		key := hash.ChecksumCacheKey(a.File.FullName(), info.Size(), info.ModTime().UnixNano())
+		if checksum, ok := cache.Get(key); ok {
+			a.Checksum = checksum
+			return checksum, nil
+		}
+		a.checksumCache = cache
+		a.checksumCacheKey = key
+	}
+
 	f, err := a.File.Open()
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
 
+	defer f.Close()
 	sha1Hash, err := hash.Base64Encode(hash.GetSHA1Hash(f))
 	if err != nil {
 		return "", err
 	}
 	a.Checksum = sha1Hash
+	if a.checksumCache != nil {
+		a.checksumCache.Put(a.checksumCacheKey, a.Checksum)
+	}
 	return a.Checksum, nil
 }
