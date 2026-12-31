@@ -16,6 +16,8 @@ import (
 // Before the fix, the empty tag reached UpsertTags, the server answered with an
 // empty list, and saveTags panicked on r[0].
 func Test_EmptyKeywordSidecarTag(t *testing.T) {
+	t.Parallel()
+
 	adm, err := getUser("admin@immich.app")
 	if err != nil {
 		t.Fatalf("can't get admin user: %v", err)

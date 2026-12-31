@@ -18,6 +18,9 @@ import (
 // The bigger photo.jpg replaces the server's copy, which is deleted. photo(1).jpg has the content of
 // that deleted asset, and must be treated as a copy of the replacement, not matched to the deleted
 // asset: before the fix it got the deleted asset's ID, and the group's stack was requested with it.
+//
+// Not parallel: the second upload is matched to the first one by the capture date, which the
+// metadata job of the server extracts, and a parallel upload pauses the jobs of the server.
 func Test_FromGooglePhotos_ReplacedCopy(t *testing.T) {
 	adm, err := getUser("admin@immich.app")
 	if err != nil {

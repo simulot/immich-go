@@ -68,6 +68,9 @@ func computeSHA1(filePath string) (string, error) {
 	3- get the asset ID of the uploaded photos
 	4- upload higher quality photos with the same name
 	5- verify that the photos are replaced
+
+	Not parallel: step 4 is matched to step 2 by the capture date, which the metadata job of the
+	server extracts, and a parallel upload pauses the jobs of the server.
 */
 
 func Test_Replace(t *testing.T) {

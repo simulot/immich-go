@@ -26,6 +26,8 @@ import (
 // random (map iteration order in the adapter), hence the eight pairs: without the fix, all
 // eight coming out right has probability 1/256.
 func Test_FromGooglePhotos_EditedPair(t *testing.T) {
+	t.Parallel()
+
 	adm, err := getUser("admin@immich.app")
 	if err != nil {
 		t.Fatalf("can't get admin user: %v", err)

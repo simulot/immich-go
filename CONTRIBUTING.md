@@ -61,17 +61,18 @@ golangci-lint run
 
 ## CI/CD Workflows
 
-Our repository uses a multi-tier CI workflow system that provides fast feedback to all contributors while securely managing E2E tests that require secrets.
+Our repository uses a multi-tier CI workflow system that provides fast feedback to all contributors and runs the full E2E tests on demand.
 
 ### 1. Fast Feedback Workflow (`.github/workflows/pr-fast-feedback.yml`)
 
 **Runs automatically on all pull requests** - No secrets required.
 
-Provides quick validation in 3-5 minutes with parallel jobs:
+Provides quick validation with parallel jobs:
 - **Linting:** `golangci-lint` for code quality checks
 - **Unit Tests (Linux):** Comprehensive tests with race detection (CGO_ENABLED=0)
 - **Security Scanning:** `govulncheck` for vulnerabilities + dependency review
 - **Build Check:** Cross-platform compilation validation (Linux, Windows, macOS, ARM)
+- **E2E Smoke Tests:** A quick subset of the E2E tests, against an Immich server started in the job
 
 **Path Filtering:** Only runs when code files change. Documentation-only PRs skip this workflow for efficiency.
 
@@ -79,14 +80,40 @@ Provides quick validation in 3-5 minutes with parallel jobs:
 
 ### 2. E2E Tests Workflow (`.github/workflows/e2e-tests.yml`)
 
-**Requires maintainer approval for external contributors** - Uses Tailscale secrets.
+**Requires maintainer approval for external contributors** - No secrets required.
 
-Runs comprehensive end-to-end tests with real Immich server (12-15 minutes):
-- **E2E Server:** Ubuntu runner deploying Immich in Docker, accessible via Tailscale network
-- **Linux Client:** Creates admin user and runs E2E tests against the server
-- **Windows Client:** Runs unit tests, builds binary, verifies build, then runs E2E tests
+Runs the full end-to-end suite against a real Immich server:
+- **E2E Tests:** One Ubuntu job starts Immich with Docker Compose on the runner, runs the whole suite against `localhost`, then removes the instance. There is no Tailscale network, no `scp` and no second runner.
+- **Windows:** Once the E2E tests pass, runs the unit tests, builds the binary and verifies the build. The E2E tests don't run on Windows.
+
+A smoke subset of the suite runs on every code PR, in the fast feedback workflow. The full suite runs on demand, with the comment `/run-e2e`.
 
 **Cost Optimization:** Windows testing is consolidated into the E2E workflow only (not in fast feedback) to reduce runner costs.
+
+#### Run the E2E Tests Locally
+
+CI and your machine use the same scripts, and the same Immich release, pinned in `scripts/e2e/immich.version`:
+
+```sh
+scripts/e2e/e2e-start.sh
+go test -v -count=1 -tags=e2e -timeout=10m ./internal/e2e/client/
+scripts/e2e/e2e-cleanup.sh
+```
+
+The tests create the admin, the users and the API keys through the API. See [scripts/e2e/README.md](scripts/e2e/README.md) for the options.
+
+#### E2E Test Data
+
+All the fixtures that the tests read are tracked in git, under `internal/e2e/client/DATA`, including those of the Google Photos and Picasa tests. There is nothing to download before a run.
+
+To build new fixtures, you can download sample photos from Wikimedia Commons. The tool writes resized photos and a YAML file with their attribution into `internal/e2e/fixtures/wikimedia`, which is git-ignored:
+
+```sh
+cd internal/e2e/fixtures/downloader
+go run .
+```
+
+No test reads this directory: copy the photos you need into `internal/e2e/client/DATA` and commit them with your test.
 
 #### Who Can Run E2E Tests?
 
@@ -96,15 +123,15 @@ Runs comprehensive end-to-end tests with real Immich server (12-15 minutes):
 #### How to Run E2E Tests on an External PR
 
 When you submit a pull request from a fork:
-1. ✅ Fast feedback checks run immediately (lint, test, security, build)
-2. 🤖 A comment will explain that E2E tests require maintainer approval
+1. ✅ Fast feedback checks run immediately (lint, test, security, build, E2E smoke tests)
+2. 🤖 A comment will explain that the full E2E tests require maintainer approval
 3. ⌛ A maintainer will review your code for safety and correctness
 4. ✅ To approve, the maintainer can either:
    - Post a comment: `/run-e2e`
    - Approve the PR (triggers E2E automatically)
 5. 🚀 The E2E test workflow will then start
 
-**Why?** This approval process prevents malicious code in a PR from accessing sensitive credentials (Tailscale network, Immich server).
+**Why?** The workflow runs the code of the PR on our runners. A maintainer reads it first, and decides when the full suite is worth its cost. The jobs that run the PR code use no secrets.
 
 ### 3. Documentation Quality Checks (`.github/workflows/doc-quality-checks.yml`)
 

@@ -69,11 +69,11 @@ go test -race -v -count=1 -coverprofile=coverage.out ./...
 E2E tests require a running Immich server and are run against a specific client test suite.
 
 ```sh
-# Navigate to the E2E client directory
-cd internal/e2e/client
+# Start a disposable Immich server
+scripts/e2e/e2e-start.sh
 
 # Run the E2E tests
-go test -v -tags=e2e -timeout=30m ./...
+go test -v -count=1 -tags=e2e -timeout=10m ./internal/e2e/client/
 ```
 
 ### Linting
