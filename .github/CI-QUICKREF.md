@@ -39,20 +39,17 @@ Fast Feedback CI succeeds ──→ should-run (checks files) ──→ run test
                                       │
                                       └──→ skip (if no relevant changes)
 
-should-run ──┬→ e2e_server (stays running)
-             └→ e2e-linux ──→ e2e-windows ──→ clean-up
-                                                   │
-                    └──────────────────────────────┘
-                    (creates done marker for server)
+prepare ──→ e2e (Immich server + tests in one job) ──→ windows (unit tests + build)
 ```
+
+A smoke subset of the E2E tests also runs on every code PR, in the Fast Feedback workflow.
 
 **Relevant paths for E2E:**
 - `app/`, `adapters/`, `immich/`, `internal/`
 - `main.go`, `go.mod`, `go.sum`
-- `internal/e2e/testdata/immich-server/`, `.github/workflows/e2e-tests.yml`
+- `scripts/e2e/`, `.github/workflows/e2e-tests.yml`
 
-**Time:** ~12-15 minutes  
-**Cost:** ~$0.10
+**Time:** 15 minutes at most per job
 
 ---
 
@@ -146,17 +143,20 @@ echo "✅ All checks passed!"
 - Or Fast Feedback CI failed
 - If you need E2E: trigger manually
 
-**❌ e2e_server failed:**
+**❌ e2e failed at the "Start Immich" step:**
 - Immich server setup failed
 - Usually infrastructure issue
 - Check workflow logs
 - May need to re-run
 
-**❌ e2e-linux or e2e-windows failed:**
+**❌ e2e failed at the "Run E2E Tests" step:**
 - Integration tests failed
-- Check test output in logs
-- May need to update E2E tests
+- Check test output and the Immich logs of the job
+- Reproduce locally: see `scripts/e2e/README.md`
 - Could indicate real bug in changes
+
+**❌ windows failed:**
+- Unit tests or build failed on Windows
 
 ---
 
@@ -182,7 +182,7 @@ Changed files match:
   - main.go        # Entry point
   - go.mod         # Dependencies
   - go.sum         # Dependency checksums
-  - internal/e2e/testdata/immich-server/**  # E2E infrastructure
+  - scripts/e2e/**  # E2E infrastructure
   - .github/workflows/e2e-tests.yml  # Workflow itself
 ```
 
@@ -259,12 +259,10 @@ Only changed files are:
 
 ### "E2E tests are taking forever"
 **Normal:**
-- E2E tests take 12-15 minutes
-- Includes server setup, two test suites, cleanup
+- The first minutes go to pulling the Immich images and starting the server
 
 **Not normal:**
-- If it's been > 20 minutes, check logs
-- May need to cancel and re-run
+- The tests stop after 10 minutes, and each job after 15 minutes: check the logs
 
 ### "All tests pass locally but fail in CI"
 **Common causes:**

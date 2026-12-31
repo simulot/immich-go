@@ -15,17 +15,17 @@ developer, so `e2e-cleanup.sh` does not need `sudo`.
 
 - Docker with Compose v2 (`docker compose version`)
 - `curl`
-- Go, to build the user creation tool
+- Go, to run the tests
 - Network access to `github.com/immich-app/immich` for the compose file and images
 
 ## Quick start
 
 ```bash
-# Provision the instance, create the test users, and wait for the API
+# Provision the instance, and wait for the API
 scripts/e2e/e2e-start.sh
 
 # Run the e2e tests
-e2e_url=http://localhost:2283 go test -v -tags=e2e -timeout=30m ./internal/e2e/client/...
+go test -v -count=1 -tags=e2e -timeout=10m ./internal/e2e/client/
 
 # Reset the data between runs (users and API keys are kept)
 scripts/e2e/e2e-reset.sh
@@ -34,10 +34,35 @@ scripts/e2e/e2e-reset.sh
 scripts/e2e/e2e-cleanup.sh
 ```
 
-The tests read the credentials from
-`internal/e2e/testdata/immich-server/e2eusers.env`. The directory is
-git-ignored, so the file cannot be committed. The scripts never print the
-passwords or the API keys.
+On a machine where `docker` is the podman shim (rootless podman), use
+`e2e-start.sh --no-rootless`: the default `user:` mapping remaps the container
+uid, and the database container then fails to `chmod` its bind mount. With
+`--no-rootless`, the "root" of the containers is your own user through podman's
+user namespace, so the data stays yours.
+
+Keep `-count=1`: Go caches the test results, and doesn't see that the server
+has changed.
+
+The test data is tracked in git, under `internal/e2e/client/DATA`. A fresh clone
+runs the whole suite without any other download.
+
+CI runs the same scripts and the same `go test` command: see
+`.github/workflows/e2e-tests.yml` for the full suite, and the `e2e-smoke` job of
+`.github/workflows/pr-fast-feedback.yml` for the subset that runs on every PR.
+
+## Credentials
+
+The scripts create no user. `TestMain`, in `internal/e2e/client/common_test.go`,
+creates the admin `admin@immich.app` through the API, or logs in when a previous
+run has created it, then creates an API key for the run. Each test creates its
+own user and key the same way. The credentials live only in memory.
+
+The tests read these environment variables:
+
+| Variable | Default |
+|---|---|
+| `e2e_url` | `http://localhost:2283` |
+| `e2e_admin_password` | `admin` |
 
 ## Options
 
@@ -45,16 +70,19 @@ passwords or the API keys.
 |---|---|---|
 | `--install-dir DIR` | `E2E_INSTALL_DIR` | `internal/e2e/testdata/immich-server` |
 | `--port PORT` | `E2E_PORT` | `2283` |
-| `--version TAG` | `E2E_VERSION` | `v3.2.4` |
+| `--version TAG` | `E2E_VERSION` | content of `scripts/e2e/immich.version` |
 | `--force` (provision) | | refuse to replace an existing instance |
 | `--no-rootless` (provision) | `E2E_ROOTLESS=false` | containers run as the current uid/gid |
 | | `E2E_UID`, `E2E_GID` | `id -u`, `id -g` |
 | `--yes` (cleanup) | | ask for confirmation |
 
-`e2e_start.sh` passes its arguments to `e2e-provision.sh`.
+`e2e-start.sh` passes its arguments to `e2e-provision.sh`. When you change the
+port, give the address to the tests: `e2e_url=http://localhost:PORT go test ...`.
 
-The compose file and the images both come from the pinned release tag, so they
-cannot drift apart. To test another Immich version:
+The Immich release is pinned in `scripts/e2e/immich.version`, for the local runs
+and for CI. Edit this file to move to another release. The compose file and the
+images both come from that release tag, so they cannot drift apart. To test
+another Immich version once:
 
 ```bash
 scripts/e2e/e2e-start.sh --version v3.3.3
@@ -64,11 +92,11 @@ scripts/e2e/e2e-start.sh --version v3.3.3
 
 | Script | Purpose |
 |---|---|
-| `e2e-start.sh` | Calls `e2e-provision.sh`, then updates `.vscode/launch.json` when it exists |
-| `e2e-provision.sh` | Downloads the compose file for the pinned release, writes a compose override, pulls the images, starts the services, waits for the API, creates the admin user |
+| `e2e-start.sh` | Calls `e2e-provision.sh`, then puts a new admin API key in `.vscode/launch.json` when it exists |
+| `e2e-provision.sh` | Downloads the compose file for the pinned release, writes a compose override, pulls the images, starts the services, waits for the API |
 | `e2e-reset.sh` | Stops the server, deletes assets, albums, stacks, tags and people from the database, restarts the server |
 | `e2e-cleanup.sh` | Removes the e2e containers and the volumes of the e2e project, then removes the install directory |
-| `lib/e2e-provision-users.sh` | Creates `admin@immich.app` and its API key through the Go tool in `internal/e2e/e2eUtils/cmd/createUser` |
+| `immich.version` | The pinned Immich release |
 | `lib/common.sh` | Shared settings and helpers, sourced by the other scripts |
 
 ## Safety

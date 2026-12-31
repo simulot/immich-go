@@ -11,6 +11,8 @@ import (
 )
 
 func Test_FromGooglePhotos(t *testing.T) {
+	t.Parallel()
+
 	adm, err := getUser("admin@immich.app")
 	if err != nil {
 		t.Fatalf("can't get admin user: %v", err)

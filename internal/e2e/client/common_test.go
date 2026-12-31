@@ -3,34 +3,80 @@
 package client
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/http"
 	"os"
-	"os/exec"
-	"path"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	e2eutils "github.com/simulot/immich-go/internal/e2e/e2eUtils"
 )
 
-// Configuration from environment variables
-var (
-	ProjectDir = getEnv("project_dir", getProjectDir())
-	ImmichURL  = getEnv("e2e_url", "http://localhost:2283")
-	// sshHost    = getEnv("e2e_ssh", "")
+const (
+	adminEmail = "admin@immich.app"
+	// adminPassword is well known on purpose: the e2e instance is disposable and listens on
+	// loopback only. The environment variable e2e_admin_password overrides it.
+	adminPassword = "admin"
 )
 
-func debug(t *testing.T) {
-	e := os.Environ()
-	for _, v := range e {
-		if strings.HasPrefix(v, "e2e") {
-			t.Logf("Env: %s", v)
-		}
+// ImmichURL is the address of the Immich server under test.
+var ImmichURL = strings.TrimSuffix(getEnv("e2e_url", "http://localhost:2283"), "/")
+
+// TestMain checks that the server is up and provisions the admin before running the tests.
+// The credentials are created through the API and live only in memory.
+func TestMain(m *testing.M) {
+	if err := pingServer(); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: no Immich server at %s: %v\n", ImmichURL, err)
+		fmt.Fprintln(os.Stderr, "Start one with scripts/e2e/e2e-start.sh, or set e2e_url to its address.")
+		os.Exit(1)
 	}
+	if err := setupAdmin(); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: can't provision the admin user on %s: %v\n", ImmichURL, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+// pingServer returns an error when the Immich API doesn't answer.
+func pingServer() error {
+	client := http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(ImmichURL + "/api/server/ping")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected answer to the ping: %s", resp.Status)
+	}
+	return nil
+}
+
+// setupAdmin creates the admin user, or reuses the one of a previous run, and creates an API
+// key for this run.
+func setupAdmin() error {
+	password := getEnv("e2e_admin_password", adminPassword)
+
+	// The sign-up fails when the instance already has an admin. The login then tells whether
+	// it is ours; if it isn't, both errors are reported.
+	signUpErr := e2eutils.AdminSetup(adminEmail, password, "e2e admin")
+	tk, err := e2eutils.UserLogin(adminEmail, password)
+	if err != nil {
+		return errors.Join(signUpErr, err)
+	}
+	err = e2eutils.SetUserOnboarding(tk, true)
+	if err != nil {
+		return err
+	}
+	key, err := createAPIKey(tk, "all")
+	if err != nil {
+		return err
+	}
+	addUser(user{Email: adminEmail, Password: password, APIKey: key})
+	return nil
 }
 
 // getEnv returns environment variable value or default
@@ -41,99 +87,41 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
-func getProjectDir() string {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	o, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(o))
-}
-
 type user struct {
 	Email,
 	Password, APIKey string
 }
 
+// users holds the credentials created during the run, indexed by email.
+// Parallel tests create users concurrently: use addUser and getUser to access it.
 var (
 	users     = map[string]user{}
-	userErr   error
-	onceUsers sync.Once
+	usersLock sync.Mutex
 )
 
-func readUsers() (map[string]user, error) {
-	onceUsers.Do(func() {
-		f, err := os.ReadFile(path.Join(ProjectDir, "internal", "e2e", "testdata", "immich-server", "e2eusers.env"))
-		if err != nil {
-			userErr = err
-			return
-		}
-		for l := range bytes.Lines(f) {
-			parts := strings.SplitN(string(l), "=", 2)
-			if len(parts) != 2 {
-				userErr = fmt.Errorf("malformed user line : %s", l)
-				return
-			}
-			parts[0] = strings.TrimPrefix(parts[0], "E2E_")
-
-			parts[1] = strings.TrimSuffix(parts[1], "\n")
-			parts[1] = strings.TrimSuffix(parts[1], "\r")
-
-			emailAndType := strings.Split(parts[0], "_")
-			if len(emailAndType) != 2 {
-				userErr = fmt.Errorf("unexpected format for : %s", parts[0])
-				return
-			}
-			u := users[emailAndType[0]]
-			switch emailAndType[1] {
-			case "PASSWORD":
-				u.Password = parts[1]
-			case "APIKEY":
-				u.APIKey = parts[1]
-			default:
-				return
-			}
-			users[emailAndType[0]] = u
-		}
-	})
-	return users, userErr
-}
-
-func writeUsers(users map[string]user) error {
-	f, err := os.Create(path.Join(ProjectDir, "internal", "e2e", "testdata", "immich-server", "e2eusers.env"))
-	if err != nil {
-		return err
-	}
-	for email, u := range users {
-		_, err := f.WriteString(fmt.Sprintf("E2E_%s_PASSWORD=%s\n", email, u.Password))
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString(fmt.Sprintf("E2E_%s_APIKEY=%s\n", email, u.APIKey))
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+func addUser(u user) {
+	usersLock.Lock()
+	defer usersLock.Unlock()
+	users[u.Email] = u
 }
 
 func getUser(email string) (user, error) {
-	us, err := readUsers()
-	if err != nil {
-		return user{}, err
-	}
-	if u, ok := us[email]; ok {
+	usersLock.Lock()
+	defer usersLock.Unlock()
+	if u, ok := users[email]; ok {
 		return u, nil
 	}
 	return user{}, errors.New("not found")
 }
 
+// createUser creates a fresh user through the API, with an API key that has the permissions
+// named keyName.
 func createUser(keyName string) (user, error) {
-	adm, err := getUser("admin@immich.app")
+	adm, err := getUser(adminEmail)
 	if err != nil {
 		return user{}, err
 	}
-	admtk, err := e2eutils.UserLogin("admin@immich.app", adm.Password)
+	admtk, err := e2eutils.UserLogin(adminEmail, adm.Password)
 	if err != nil {
 		return user{}, err
 	}
@@ -159,9 +147,8 @@ func createUser(keyName string) (user, error) {
 		return u, err
 	}
 	u.APIKey = key
-	users[email] = u
-	err = writeUsers(users)
-	return u, err
+	addUser(u)
+	return u, nil
 }
 
 func createAPIKey(tk e2eutils.Token, keyName string) (string, error) {

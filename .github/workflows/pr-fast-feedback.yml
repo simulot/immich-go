@@ -1,8 +1,8 @@
 name: PR Fast Feedback
 
 # This workflow provides fast feedback on pull requests with code changes.
-# It runs linting, unit tests, security scanning, and build checks in parallel.
-# All checks must pass before E2E tests can run.
+# It runs linting, unit tests, security scanning, build checks, and an E2E smoke subset in parallel.
+# All checks must pass before the full E2E tests can run.
 
 on:
   pull_request:
@@ -98,7 +98,7 @@ jobs:
       - name: Run tests with race detection
         run: go test -race -v -count=1 ./...
 
-  # Windows tests moved to E2E Windows runner to avoid spinning up 2 Windows runners
+  # Windows unit tests run in the windows job of e2e-tests.yml, to avoid spinning up 2 Windows runners
 
   # Security scanning
   security-scan:
@@ -209,11 +209,60 @@ jobs:
           path: immich-go-${{ matrix.os }}-${{ matrix.arch }}*
           retention-days: 7
 
+  # Smoke subset of the e2e tests, against an Immich server in the same job
+  e2e-smoke:
+    name: 💨 E2E Smoke Tests
+    runs-on: ubuntu-latest
+    needs: analyze-changes
+    if: needs.analyze-changes.outputs.has_code_changes == 'true'
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The Immich release is pinned in scripts/e2e/immich.version
+      - name: Start Immich
+        run: scripts/e2e/e2e-start.sh --no-rootless
+
+      # One or more quick tests per upload source. They read only fixtures tracked in git,
+      # under internal/e2e/client/DATA:
+      #   Test_FromFolder              fromFolder/recursive, fromFolder/duplicates
+      #   Test_GetImmichAlbums         fromFolder/recursive
+      #   Test_EmptyKeywordSidecarTag  fromFolder/empty-keyword
+      #   Test_FromGooglePhotos        fromGooglePhotos/gophers
+      #   Test_FromPicasa              fromPicasa/album
+      # The regex is anchored, to leave out the Test_FromGooglePhotos_* tests. They run in the
+      # full suite (e2e-tests.yml), like the replacement and archive tests.
+      - name: Run E2E smoke tests
+        run: |
+          go test -v -count=1 -tags=e2e -timeout=10m \
+            -run '^(Test_FromFolder|Test_GetImmichAlbums|Test_EmptyKeywordSidecarTag|Test_FromGooglePhotos|Test_FromPicasa)$' \
+            ./internal/e2e/client/
+        env:
+          e2e_url: http://localhost:2283
+          CGO_ENABLED: 0
+
+      - name: Show Immich logs on failure
+        if: failure()
+        run: docker compose -p immich-e2e -f internal/e2e/testdata/immich-server/docker-compose.yml logs --no-color || true
+
+      # Without rootless mode, the containers leave files owned by root, which the
+      # script doesn't remove by itself.
+      - name: Cleanup Immich
+        if: always()
+        run: scripts/e2e/e2e-cleanup.sh --yes || sudo rm -rf internal/e2e/testdata/immich-server
+
   # Aggregate results
   fast-feedback-complete:
     name: ✅ Fast Feedback Complete
     runs-on: ubuntu-latest
-    needs: [analyze-changes, lint, test-linux, security-scan, build-check]
+    needs: [analyze-changes, lint, test-linux, security-scan, build-check, e2e-smoke]
     if: always()
     steps:
       - name: Check if doc-only PR
@@ -233,16 +282,19 @@ jobs:
           TEST_LINUX_STATUS: ${{ needs.test-linux.result }}
           SECURITY_STATUS: ${{ needs.security-scan.result }}
           BUILD_STATUS: ${{ needs.build-check.result }}
+          E2E_SMOKE_STATUS: ${{ needs.e2e-smoke.result }}
         run: |
           echo "Lint: $LINT_STATUS"
           echo "Test Linux: $TEST_LINUX_STATUS"
           echo "Security: $SECURITY_STATUS"
           echo "Build: $BUILD_STATUS"
+          echo "E2E Smoke: $E2E_SMOKE_STATUS"
 
           if [[ "$LINT_STATUS" != "success" ]] || \
              [[ "$TEST_LINUX_STATUS" != "success" ]] || \
              [[ "$SECURITY_STATUS" != "success" ]] || \
-             [[ "$BUILD_STATUS" != "success" ]]; then
+             [[ "$BUILD_STATUS" != "success" ]] || \
+             [[ "$E2E_SMOKE_STATUS" != "success" ]]; then
             echo "❌ Fast feedback checks failed"
             exit 1
           fi
@@ -259,9 +311,9 @@ jobs:
 
             const comment = isDocOnly 
               ? `## ✅ Fast Feedback Passed (Documentation)\n\nThis PR only contains documentation changes - code quality checks were skipped.\n\n**Next Steps:**\n✅ Ready to merge once approved.`
-              : `## ✅ Fast Feedback Passed\n\nAll code quality checks have passed:\n- ✅ Linting\n- ✅ Unit Tests (Linux)\n- ✅ Security Scanning\n- ✅ Build Verification (Linux, Windows, macOS)\n\n**Next Steps:**\n${context.payload.pull_request.author_association === 'MEMBER' || context.payload.pull_request.author_association === 'OWNER' 
-                ? '🚀 E2E tests will run automatically if code paths changed.'
-                : '⏳ E2E tests require maintainer approval. A maintainer can trigger them by:\n- Approving this PR, or\n- Commenting `/run-e2e`'
+              : `## ✅ Fast Feedback Passed\n\nAll code quality checks have passed:\n- ✅ Linting\n- ✅ Unit Tests (Linux)\n- ✅ Security Scanning\n- ✅ Build Verification (Linux, Windows, macOS)\n- ✅ E2E Smoke Tests\n\n**Next Steps:**\n${context.payload.pull_request.author_association === 'MEMBER' || context.payload.pull_request.author_association === 'OWNER' 
+                ? '🚀 The full E2E tests will run automatically if code paths changed.'
+                : '⏳ The full E2E tests require maintainer approval. A maintainer can trigger them by:\n- Approving this PR, or\n- Commenting `/run-e2e`'
               }`;
 
             const { data: comments } = await github.rest.issues.listComments({

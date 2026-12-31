@@ -11,7 +11,11 @@ import (
 )
 
 func Test_FromFolder(t *testing.T) {
+	t.Parallel()
+
 	t.Run("basic", func(t *testing.T) {
+		t.Parallel()
+
 		adm, err := getUser("admin@immich.app")
 		if err != nil {
 			t.Fatalf("can't get admin user: %v", err)
@@ -52,6 +56,8 @@ func Test_FromFolder(t *testing.T) {
 		}, false, a.FileProcessor())
 	})
 	t.Run("duplicates", func(t *testing.T) {
+		t.Parallel()
+
 		adm, err := getUser("admin@immich.app")
 		if err != nil {
 			t.Fatalf("can't get admin user: %v", err)
@@ -93,6 +99,8 @@ func Test_FromFolder(t *testing.T) {
 		}, false, a.FileProcessor())
 	})
 	t.Run("into-album", func(t *testing.T) {
+		t.Parallel()
+
 		adm, err := getUser("admin@immich.app")
 		if err != nil {
 			t.Fatalf("can't get admin user: %v", err)

@@ -11,6 +11,8 @@ import (
 	"github.com/simulot/immich-go/internal/fileevent"
 )
 
+// Not parallel: ArchiveFromFolder writes to a fixed directory, and ArchiveFromImmich reads back
+// from the server what it has just uploaded.
 func Test_ArchiveFromGP(t *testing.T) {
 	t.Run("ArchiveFromFolder", func(t *testing.T) {
 		tempDir, err := os.MkdirTemp("", "immich-go-test-ArchiveFromFolder*")

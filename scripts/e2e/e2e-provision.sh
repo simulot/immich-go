@@ -18,7 +18,7 @@ Options:
                       (default: internal/e2e/testdata/immich-server)
   --port PORT         loopback port for the API (default: 2283)
   --version TAG       Immich release for the compose file and the images
-                      (default: v3.2.4)
+                      (default: pinned in scripts/e2e/immich.version)
   --no-rootless       run the containers as root (default: rootless)
   -h, --help          show this help
 
@@ -53,7 +53,6 @@ export E2E_PROJECT E2E_INSTALL_DIR E2E_PORT E2E_VERSION E2E_ROOTLESS E2E_UID E2E
 
 e2e_require_docker
 e2e_require_cmd curl
-e2e_require_cmd go
 
 if [ -f "${E2E_INSTALL_DIR}/docker-compose.yml" ]; then
   if [ "${force}" != true ]; then
@@ -174,20 +173,17 @@ if ! e2e_wait_ready 300; then
   e2e_die "Immich did not answer on $(e2e_immich_url) within 300 seconds"
 fi
 
-"${E2E_SCRIPTS_DIR}/lib/e2e-provision-users.sh" "$(e2e_immich_url)" "${E2E_INSTALL_DIR}/e2eusers.env"
-
 cat <<EOF
 
 Immich ${E2E_VERSION} is ready.
 
   URL:          $(e2e_immich_url)
   Install dir:  ${E2E_INSTALL_DIR}
-  Credentials:  ${E2E_INSTALL_DIR}/e2eusers.env (git-ignored, not printed)
   Compose:      project ${E2E_PROJECT}, containers ${E2E_PROJECT}_*
 
-Run the e2e tests:
+Run the e2e tests (they create the admin, the users and the API keys):
 
-  e2e_url=$(e2e_immich_url) go test -v -tags=e2e -timeout=30m ./internal/e2e/client/
+  e2e_url=$(e2e_immich_url) go test -v -count=1 -tags=e2e -timeout=10m ./internal/e2e/client/
 
 Reset the data between runs:
 

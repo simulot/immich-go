@@ -14,6 +14,10 @@ import (
 	"github.com/simulot/immich-go/internal/fileevent"
 )
 
+// The tests of this file are not parallel: their second upload is matched to the first one by the
+// capture date, which the metadata job of the server extracts, and a parallel upload pauses the
+// jobs of the server.
+
 const editedPairData = "DATA/fromGooglePhotos/edited-pair/Google Photos/edited pair"
 
 func checksumOf(t *testing.T, path string) string {

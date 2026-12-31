@@ -1,15 +1,26 @@
 #!/bin/bash
-# Copy the e2e admin API key into the local VS Code launch configuration.
+# Put an admin API key of the e2e instance into the local VS Code launch
+# configuration.
 #
 # The file is optional: the script exits 0 when it is absent. The file must be
 # git-ignored, so the key cannot be committed by accident. The key is never
 # printed.
+#
+# The key is created through the API of the e2e instance. The admin is created
+# too when the instance has none yet, with the credentials that the e2e tests
+# use (see internal/e2e/client/common_test.go).
+#
+# Environment:
+#   E2E_PORT             loopback port of the e2e instance (default: 2283)
+#   e2e_admin_password   password of admin@immich.app (default: admin)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${ROOT}/internal/e2e/testdata/immich-server/e2eusers.env"
 LAUNCH="${ROOT}/.vscode/launch.json"
+API="http://localhost:${E2E_PORT:-2283}/api"
+ADMIN_EMAIL="admin@immich.app"
+ADMIN_PASSWORD="${e2e_admin_password:-admin}"
 
 if [ ! -f "${LAUNCH}" ]; then
   echo "skipped: ${LAUNCH} does not exist"
@@ -26,19 +37,42 @@ if ! git -C "${ROOT}" check-ignore -q .vscode/launch.json; then
   exit 1
 fi
 
-if [ ! -f "${ENV_FILE}" ]; then
-  echo "skipped: ${ENV_FILE} does not exist"
-  exit 0
+# post PATH BODY [curl options]: post a JSON body, print the response.
+# The body goes through stdin, to keep the password out of the process list.
+post() {
+  local path="$1" body="$2"
+  shift 2
+  printf '%s' "${body}" |
+    curl -sf -X POST -H 'Content-Type: application/json' --data-binary @- "$@" "${API}${path}"
+}
+
+# json_string FIELD: print the value of a string field of the JSON on stdin.
+json_string() {
+  sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'
+}
+
+# Escape the characters that are special in a JSON string.
+PASSWORD_JSON="$(printf '%s' "${ADMIN_PASSWORD}" | sed 's/[\\"]/\\&/g')"
+LOGIN='"email":"'"${ADMIN_EMAIL}"'","password":"'"${PASSWORD_JSON}"'"'
+
+# The sign-up is refused when the instance already has an admin: just log in.
+post /auth/admin-sign-up "{${LOGIN},\"name\":\"e2e admin\"}" >/dev/null || true
+
+TOKEN="$(post /auth/login "{${LOGIN}}" | json_string accessToken)" || TOKEN=""
+if [ -z "${TOKEN}" ]; then
+  echo "failed: can't log in as ${ADMIN_EMAIL} on ${API}" >&2
+  exit 1
 fi
 
-KEY="$(sed -n 's/^E2E_admin@immich\.app_APIKEY=//p' "${ENV_FILE}" | head -n 1)"
+KEY="$(post /api-keys '{"name":"vscode-launch","permissions":["all"]}' \
+  -H "Authorization: Bearer ${TOKEN}" | json_string secret)" || KEY=""
 if [ -z "${KEY}" ]; then
-  echo "skipped: no admin API key in ${ENV_FILE}"
-  exit 0
+  echo "failed: can't create an admin API key on ${API}" >&2
+  exit 1
 fi
 
 # Escape the characters that are special in a sed replacement.
-ESCAPED="$(printf '%s' "${KEY}" | sed 's/[&\\]/\\&/g')"
+ESCAPED="$(printf '%s' "${KEY}" | sed 's/[&|\\]/\\&/g')"
 
 sed -i.bak -E "s|(--api-key=)[^\"]*|\1${ESCAPED}|g" "${LAUNCH}"
 rm -f "${LAUNCH}.bak"

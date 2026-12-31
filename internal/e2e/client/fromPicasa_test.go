@@ -18,7 +18,11 @@ import (
 // Test data: DATA/fromPicasa/album holds a .picasa.ini file with a [Picasa]
 // section (name=Concert, description=Live photos) and two jpg photos.
 func Test_FromPicasa(t *testing.T) {
+	t.Parallel()
+
 	t.Run("picasa-album", func(t *testing.T) {
+		t.Parallel()
+
 		adm, err := getUser("admin@immich.app")
 		if err != nil {
 			t.Fatalf("can't get admin user: %v", err)
@@ -82,6 +86,8 @@ func Test_FromPicasa(t *testing.T) {
 	// as a useless file, and no album must be created. This checks the command
 	// wiring: from-picasa sets --album-picasa to true by default.
 	t.Run("picasa-album-off", func(t *testing.T) {
+		t.Parallel()
+
 		adm, err := getUser("admin@immich.app")
 		if err != nil {
 			t.Fatalf("can't get admin user: %v", err)
