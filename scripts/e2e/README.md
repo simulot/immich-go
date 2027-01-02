@@ -45,7 +45,7 @@ passwords or the API keys.
 |---|---|---|
 | `--install-dir DIR` | `E2E_INSTALL_DIR` | `internal/e2e/testdata/immich-server` |
 | `--port PORT` | `E2E_PORT` | `2283` |
-| `--version TAG` | `E2E_VERSION` | `v3.2.4` |
+| `--version TAG` | `E2E_VERSION` | `v4.0.1` |
 | `--force` (provision) | | refuse to replace an existing instance |
 | `--no-rootless` (provision) | `E2E_ROOTLESS=false` | containers run as the current uid/gid |
 | | `E2E_UID`, `E2E_GID` | `id -u`, `id -g` |
@@ -57,7 +57,7 @@ The compose file and the images both come from the pinned release tag, so they
 cannot drift apart. To test another Immich version:
 
 ```bash
-scripts/e2e/e2e-start.sh --version v3.3.3
+scripts/e2e/e2e-start.sh --version v3.4.3
 ```
 
 ## What each script does

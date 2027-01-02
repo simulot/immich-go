@@ -2,13 +2,13 @@
 
 **Immich-Go** is an open-source tool designed to streamline uploading large photo collections to your self-hosted Immich server.
 
-> ✅ Compatible with Immich V2 and **V3**<br>
+> ✅ Compatible with Immich V2, V3, and **V4**<br>
 > ⚠️ This is an early version, not yet extensively tested<br>
 > ⚠️ Keep a backup copy of your files for safety<br>
 
 ## 🌟 Key Features
 
-- **Immich V3 Ready**: Full compatibility with Immich V2 and V3
+- **Immich V2–V4 Ready**: Full compatibility with Immich V2, V3, and V4
 - **Simple Installation**: No NodeJS or Docker required
 - **Multiple Sources**: Upload from Google Photos Takeouts, iCloud, local folders, ZIP archives, and other Immich servers
 - **Large Collections**: Successfully handles 100,000+ photos

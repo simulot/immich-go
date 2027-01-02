@@ -3,7 +3,9 @@ package immich
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/simulot/immich-go/internal/assets"
@@ -260,7 +262,7 @@ type searchMetadataResponse struct {
 		Total    int      `json:"total"`
 		Count    int      `json:"count"`
 		Items    []*Asset `json:"items"`
-		NextPage int      `json:"nextPage,string"`
+		NextPage *string  `json:"nextPage"`
 	}
 }
 
@@ -294,31 +296,38 @@ type SearchMetadataQuery struct {
 }
 
 func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
-	query.Page = 1
-	query.Size = 1000
+	request := *query
+	request.Size = 1000
+	request.Page = 1
+
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-			resp := searchMetadataResponse{}
-			err := ic.newServerCall(ctx, EndPointGetAllAssets).do(postRequest("/search/metadata", "application/json", setJSONBody(&query), setAcceptJSON()), responseJSON(&resp))
-			if err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		resp := searchMetadataResponse{}
+		err := ic.newServerCall(ctx, EndPointGetAllAssets).do(
+			postRequest("/search/metadata", "application/json", setJSONBody(&request), setAcceptJSON()),
+			responseJSON(&resp),
+		)
+		if err != nil {
+			return err
+		}
+
+		for _, a := range resp.Assets.Items {
+			if err := filter(a); err != nil {
 				return err
 			}
-
-			for _, a := range resp.Assets.Items {
-				err = filter(a)
-				if err != nil {
-					return err
-				}
-			}
-
-			if resp.Assets.NextPage == 0 {
-				return nil
-			}
-			query.Page = resp.Assets.NextPage
 		}
+
+		if resp.Assets.NextPage == nil || *resp.Assets.NextPage == "" {
+			return nil
+		}
+		nextPage, err := strconv.Atoi(*resp.Assets.NextPage)
+		if err != nil || nextPage <= request.Page {
+			return fmt.Errorf("invalid next page %q returned by search", *resp.Assets.NextPage)
+		}
+		request.Page = nextPage
 	}
 }
 

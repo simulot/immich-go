@@ -199,6 +199,32 @@ func (ic *ImmichClient) UpdateAssets(ctx context.Context, ids []string,
 	if ic.dryRun {
 		return nil
 	}
+
+	if ic.usesPatchAssetUpdates() {
+		if removeParent || stackParentID != "" {
+			return fmt.Errorf("stack changes are not supported by the Immich v4 bulk asset update endpoint")
+		}
+		type updAssetsV4 struct {
+			IDs        []string `json:"ids"`
+			Visibility string   `json:"visibility"`
+			IsFavorite bool     `json:"isFavorite"`
+			Latitude   float64  `json:"latitude"`
+			Longitude  float64  `json:"longitude"`
+		}
+		visibility := "timeline"
+		if isArchived {
+			visibility = "archive"
+		}
+		param := updAssetsV4{
+			IDs:        ids,
+			Visibility: visibility,
+			IsFavorite: isFavorite,
+			Latitude:   latitude,
+			Longitude:  longitude,
+		}
+		return ic.newServerCall(ctx, "updateAssets").do(patchRequest("/assets", setJSONBody(param)))
+	}
+
 	type updAssets struct {
 		IDs           []string `json:"ids"`
 		IsArchived    bool     `json:"isArchived"`
@@ -264,7 +290,11 @@ func (ic *ImmichClient) UpdateAsset(ctx context.Context, id string, param UpdAss
 		return nil, nil
 	}
 	r := Asset{}
-	err := ic.newServerCall(ctx, "updateAsset").do(putRequest("/assets/"+id, setJSONBody(param)), responseJSON(&r))
+	request := putRequest
+	if ic.usesPatchAssetUpdates() {
+		request = patchRequest
+	}
+	err := ic.newServerCall(ctx, "updateAsset").do(request("/assets/"+id, setJSONBody(param)), responseJSON(&r))
 	return &r, err
 }
 

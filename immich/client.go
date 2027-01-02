@@ -37,6 +37,18 @@ func (ic *ImmichClient) Version() *semver.Version {
 	return ic.serverVersion
 }
 
+// usesPatchAssetUpdates reports whether asset updates must use PATCH.
+// Immich v4 replaced the legacy PUT endpoints.
+func (ic *ImmichClient) usesPatchAssetUpdates() bool {
+	return ic.serverVersion != nil && ic.serverVersion.Major() >= 4
+}
+
+// usesLegacyUploadFields reports whether the upload request should include
+// fields that were removed from Immich v3's upload DTO.
+func (ic *ImmichClient) usesLegacyUploadFields() bool {
+	return ic.serverVersion == nil || ic.serverVersion.Major() < 3
+}
+
 func (ic *ImmichClient) SetEndPoint(endPoint string) {
 	ic.endPoint = endPoint
 }
