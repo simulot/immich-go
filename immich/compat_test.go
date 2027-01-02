@@ -99,101 +99,55 @@ func TestUpdateAssetsUsesV4Visibility(t *testing.T) {
 	}
 }
 
-func TestSearchMetadataUsesCursorPagination(t *testing.T) {
-	type requestPayload struct {
-		Page   *int   `json:"page"`
-		Cursor string `json:"cursor"`
-		Size   int    `json:"size"`
-	}
-	var requests []requestPayload
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload requestPayload
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Errorf("decode request: %v", err)
-		}
-		requests = append(requests, payload)
-		w.Header().Set("Content-Type", "application/json")
-		if len(requests) == 1 {
-			_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"a"}],"nextCursor":"cursor-1"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"b"}],"nextCursor":null}}`))
-	}))
-	defer server.Close()
+func TestSearchMetadataUsesPagePaginationOnAllServerVersions(t *testing.T) {
+	for _, version := range []string{"2.6.0", "3.4.3", "4.0.1"} {
+		t.Run(version, func(t *testing.T) {
+			type requestPayload struct {
+				Page   int             `json:"page"`
+				Cursor json.RawMessage `json:"cursor"`
+				Size   int             `json:"size"`
+			}
+			var requests []requestPayload
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload requestPayload
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				requests = append(requests, payload)
+				w.Header().Set("Content-Type", "application/json")
+				if len(requests) == 1 {
+					_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"a"}],"nextPage":"2","nextCursor":null}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"b"}],"nextPage":null,"nextCursor":null}}`))
+			}))
+			defer server.Close()
 
-	ic := newTestClient(t, server, "4.0.1")
-	var ids []string
-	err := ic.callSearchMetadata(context.Background(), &SearchMetadataQuery{}, func(asset *Asset) error {
-		ids = append(ids, asset.ID)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(ids, ",") != "a,b" {
-		t.Fatalf("ids = %v, want [a b]", ids)
-	}
-	if len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
-	if requests[0].Page != nil || requests[0].Cursor != "" {
-		t.Fatalf("first request must not include page or cursor: %+v", requests[0])
-	}
-	if requests[0].Size != 1000 {
-		t.Fatalf("first request size = %d, want 1000", requests[0].Size)
-	}
-	if requests[1].Page != nil || requests[1].Cursor != "cursor-1" {
-		t.Fatalf("second request must use only the cursor: %+v", requests[1])
-	}
-}
-
-func TestSearchMetadataRejectsRepeatedCursor(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"assets":{"items":[],"nextCursor":"same"}}`))
-	}))
-	defer server.Close()
-
-	ic := newTestClient(t, server, "3.4.3")
-	err := ic.callSearchMetadata(context.Background(), &SearchMetadataQuery{}, func(*Asset) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
-		t.Fatalf("error = %v, want repeated cursor error", err)
-	}
-}
-
-func TestSearchMetadataKeepsLegacyPaginationForOldServers(t *testing.T) {
-	var pages []int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			Page int `json:"page"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Errorf("decode request: %v", err)
-		}
-		pages = append(pages, payload.Page)
-		w.Header().Set("Content-Type", "application/json")
-		if len(pages) == 1 {
-			_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"a"}],"nextPage":"2"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"assets":{"items":[{"id":"b"}],"nextPage":null}}`))
-	}))
-	defer server.Close()
-
-	ic := newTestClient(t, server, "2.6.0")
-	var ids []string
-	err := ic.callSearchMetadata(context.Background(), &SearchMetadataQuery{}, func(asset *Asset) error {
-		ids = append(ids, asset.ID)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(ids, ",") != "a,b" {
-		t.Fatalf("ids = %v, want [a b]", ids)
-	}
-	if len(pages) != 2 || pages[0] != 1 || pages[1] != 2 {
-		t.Fatalf("pages = %v, want [1 2]", pages)
+			ic := newTestClient(t, server, version)
+			var ids []string
+			err := ic.callSearchMetadata(context.Background(), &SearchMetadataQuery{}, func(asset *Asset) error {
+				ids = append(ids, asset.ID)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(ids, ",") != "a,b" {
+				t.Fatalf("ids = %v, want [a b]", ids)
+			}
+			if len(requests) != 2 {
+				t.Fatalf("requests = %d, want 2", len(requests))
+			}
+			if requests[0].Page != 1 || requests[1].Page != 2 {
+				t.Fatalf("pages = [%d %d], want [1 2]", requests[0].Page, requests[1].Page)
+			}
+			if requests[0].Size != 1000 || requests[1].Size != 1000 {
+				t.Fatalf("sizes = [%d %d], want [1000 1000]", requests[0].Size, requests[1].Size)
+			}
+			if requests[0].Cursor != nil || requests[1].Cursor != nil {
+				t.Fatalf("cursor must not be sent: %+v", requests)
+			}
+		})
 	}
 }
 

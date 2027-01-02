@@ -37,12 +37,6 @@ func (ic *ImmichClient) Version() *semver.Version {
 	return ic.serverVersion
 }
 
-// usesCursorSearch reports whether the server supports cursor pagination for
-// metadata searches. Cursors were introduced in Immich v3.2.
-func (ic *ImmichClient) usesCursorSearch() bool {
-	return ic.serverVersion != nil && !ic.serverVersion.LessThan(semver.MustParse("3.2.0"))
-}
-
 // usesPatchAssetUpdates reports whether asset updates must use PATCH.
 // Immich v4 replaced the legacy PUT endpoints.
 func (ic *ImmichClient) usesPatchAssetUpdates() bool {

@@ -259,19 +259,17 @@ func (ic *ImmichClient) GetFilteredAssetsFn(ctx context.Context, so *searchOptio
 
 type searchMetadataResponse struct {
 	Assets struct {
-		Total      int      `json:"total"`
-		Count      int      `json:"count"`
-		Items      []*Asset `json:"items"`
-		NextPage   *string  `json:"nextPage"`
-		NextCursor *string  `json:"nextCursor"`
+		Total    int      `json:"total"`
+		Count    int      `json:"count"`
+		Items    []*Asset `json:"items"`
+		NextPage *string  `json:"nextPage"`
 	}
 }
 
 type SearchMetadataQuery struct {
 	// pagination
-	Page   int    `json:"page,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
-	Size   int    `json:"size,omitempty"`
+	Page int `json:"page"`
+	Size int `json:"size,omitempty"`
 
 	// filters
 	WithExif         bool              `json:"withExif,omitempty"`
@@ -298,26 +296,13 @@ type SearchMetadataQuery struct {
 }
 
 func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMetadataQuery, filter func(*Asset) error) error {
-	base := *query
-	base.Page = 0
-	base.Cursor = ""
-	base.Size = 1000
-
-	useCursor := ic.usesCursorSearch()
-	page := 1
-	cursor := ""
-	seenCursors := map[string]struct{}{}
+	request := *query
+	request.Size = 1000
+	request.Page = 1
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-
-		request := base
-		if useCursor {
-			request.Cursor = cursor
-		} else {
-			request.Page = page
 		}
 
 		resp := searchMetadataResponse{}
@@ -335,27 +320,14 @@ func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMet
 			}
 		}
 
-		if useCursor {
-			if resp.Assets.NextCursor == nil || *resp.Assets.NextCursor == "" {
-				return nil
-			}
-			next := *resp.Assets.NextCursor
-			if _, seen := seenCursors[next]; seen {
-				return fmt.Errorf("search pagination returned a repeated cursor")
-			}
-			seenCursors[next] = struct{}{}
-			cursor = next
-			continue
-		}
-
 		if resp.Assets.NextPage == nil || *resp.Assets.NextPage == "" {
 			return nil
 		}
 		nextPage, err := strconv.Atoi(*resp.Assets.NextPage)
-		if err != nil || nextPage <= page {
+		if err != nil || nextPage <= request.Page {
 			return fmt.Errorf("invalid next page %q returned by search", *resp.Assets.NextPage)
 		}
-		page = nextPage
+		request.Page = nextPage
 	}
 }
 
